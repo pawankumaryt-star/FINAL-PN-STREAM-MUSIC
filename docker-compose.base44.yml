@@ -1,0 +1,20 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.build
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/project
+      - gradle-cache:/root/.gradle
+      - apk-output:/output
+    environment:
+      - KEYSTORE_PASSWORD=npnmusic
+      - KEY_ALIAS=npnmusic
+      - KEY_PASSWORD=npnmusic
+    command: bash scripts/build-and-serve.sh
+
+volumes:
+  gradle-cache:
+  apk-output:

@@ -1296,6 +1296,7 @@ fun HomeScreen(
         )
         
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -2336,6 +2337,4 @@ fun JumpBackInSection(
             }
         }
     }
-}
-
 }
