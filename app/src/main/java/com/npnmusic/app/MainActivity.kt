@@ -1,0 +1,1547 @@
+package com.npnmusic.app
+
+import com.npnmusic.app.ui.components.hiddenFraction
+import com.npnmusic.app.ui.components.DismissibleSnackbarHost
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import com.npnmusic.app.data.VideoItem
+import com.npnmusic.app.ui.home.HomeScreen
+import com.npnmusic.app.ui.home.HomeViewModel
+import com.npnmusic.app.ui.player.PlayerViewModel
+import com.npnmusic.app.ui.theme.NpnMusicTheme
+import com.npnmusic.app.ui.theme.ThemeViewModel
+import com.npnmusic.app.data.PlayerStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.npnmusic.app.ui.theme.ThemeMode
+
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import com.npnmusic.app.ui.onboarding.OnboardingScreen
+import com.npnmusic.app.ui.video.enterPipMode
+import com.npnmusic.app.ui.share.PendingSharedLink
+import com.npnmusic.app.ui.share.SharedLinkHandler
+import com.npnmusic.app.ui.share.sharedLinkText
+import com.npnmusic.app.ui.video.PendingExternalVideo
+import com.npnmusic.app.ui.video.externalVideoUri
+
+/**
+ * Height the floating navigation bar occupies at the bottom of the Home
+ * screen, above the system navigation inset: the toolbar itself plus the 20dp
+ * it is padded away from the inset.
+ *
+ * Here rather than in `HomeScreen` because the thing that needs it is the
+ * video overlay, which is drawn above the NavHost and cannot see inside the
+ * screen that draws the bar.
+ */
+private val EXPRESSIVE_NAV_BAR_RESERVE = 84.dp
+
+/** Material 3's standard navigation container height, excluding system insets. */
+private val NON_EXPRESSIVE_NAV_BAR_RESERVE = 80.dp
+
+/** Height the collapsed music player occupies above the navigation bar. */
+private val MUSIC_PILL_RESERVE = 88.dp
+
+/** Gap the video mini bar keeps above the system navigation bar once the toolbar is gone. */
+private val VIDEO_MINI_RESTING_GAP = 16.dp
+
+class MainActivity : ComponentActivity() {
+
+    // A YouTube link shared or opened into NPN MUSIC, picked up by SharedLinkHandler
+    // inside the composition. Snapshot state so a link arriving while the app is
+    // already running reaches the UI without restarting anything.
+    private var pendingSharedLink by androidx.compose.runtime.mutableStateOf<PendingSharedLink?>(null)
+    private var sharedLinkCounter = 0L
+
+    // A video file handed to NPN MUSIC by another app - an "open with", or a video
+    // shared in. Separate from the link above because it is answered by playing
+    // a file rather than by resolving anything, and the two can never both be
+    // present on one intent.
+    private var pendingExternalVideo by androidx.compose.runtime.mutableStateOf<PendingExternalVideo?>(null)
+
+    // True while the app is in system Picture-in-Picture. Held here rather than
+    // inside the video overlay because the whole app has to stand down in PiP:
+    // the NavHost used to keep composing and animating behind the window, and
+    // any gap around the video showed app chrome instead of black.
+    private var isInPipMode by androidx.compose.runtime.mutableStateOf(false)
+
+    // Set by the video player so onUserLeaveHint can enter PiP on Android 11,
+    // where setAutoEnterEnabled does not exist. The controller has already
+    // installed the active surface bounds and the full transport action set.
+    private var pipEligible = false
+
+    /**
+     * The daily time limit's lock state, evaluated by [tickAppTime] every 30
+     * seconds while foregrounded (and once at start). Snapshot state so the
+     * overlay in MusicApp reacts without any flow plumbing; the underlying
+     * decision always fresh-reads preferences, so budget changes apply on the
+     * next tick.
+     */
+    private var appTimeLocked by androidx.compose.runtime.mutableStateOf(false)
+    private var foregroundedAtMs = 0L
+    private var appTimeTicker: kotlinx.coroutines.Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        super.onCreate(savedInstanceState)
+
+        takeSharedLink(intent)
+
+        // Remove splash instantly when ready — the AVD entrance animation is the show
+        splashScreen.setOnExitAnimationListener { it.remove() }
+
+        // The app is portrait-only, like YouTube: rotating the device must not
+        // rotate the app UI. The only exception is fullscreen video playback,
+        // which temporarily requests landscape from VideoPlayerContent and
+        // restores portrait when it exits.
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+
+        enableEdgeToEdge()
+        // Treat camera cutouts as usable edge-to-edge space everywhere. The
+        // old video-only toggle restored DEFAULT on exit, which could
+        // letterbox the rest of the app for the remainder of the session.
+        // Controls still handle status/navigation bars independently; only
+        // the notch-specific exclusion is deliberately ignored.
+        window.attributes = window.attributes.also {
+            it.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+
+        setContent {
+            val themeViewModel: ThemeViewModel = viewModel()
+            val themeMode by themeViewModel.themeMode.collectAsState()
+            val amoledTheme by themeViewModel.amoledTheme.collectAsState()
+            val colorPalette by themeViewModel.colorPalette.collectAsState()
+            val loadLocalSongs by themeViewModel.loadLocalSongs.collectAsState()
+            val ambientBackground by themeViewModel.ambientBackground.collectAsState()
+            val playerArtworkColors by themeViewModel.playerArtworkColors.collectAsState()
+            val videoMode by themeViewModel.videoMode.collectAsState()
+            val homeModeToggleEnabled by themeViewModel.homeModeToggleEnabled.collectAsState()
+            val videoHomeConfiguration by themeViewModel.videoHomeConfiguration.collectAsState()
+            val playerStyle by themeViewModel.playerStyle.collectAsState()
+            val saveVideoHistory by themeViewModel.saveVideoHistory.collectAsState()
+            val saveMusicHistory by themeViewModel.saveMusicHistory.collectAsState()
+            val liveDownloadUpdates by themeViewModel.liveDownloadUpdates.collectAsState()
+            val livePlaybackUpdates by themeViewModel.livePlaybackUpdates.collectAsState()
+            val timedCommentsEnabled by themeViewModel.timedCommentsEnabled.collectAsState()
+            val shortsEnabled by themeViewModel.shortsEnabled.collectAsState()
+            val shortsHiddenActions by themeViewModel.shortsHiddenActions.collectAsState()
+            val videoQualityWifi by themeViewModel.videoQualityWifi.collectAsState()
+            val videoQualityMobile by themeViewModel.videoQualityMobile.collectAsState()
+            val preferHdr by themeViewModel.preferHdr.collectAsState()
+            val musicQualityWifi by themeViewModel.musicQualityWifi.collectAsState()
+            val musicQualityMobile by themeViewModel.musicQualityMobile.collectAsState()
+            val spotlightHome by themeViewModel.spotlightHome.collectAsState()
+            val uiScale by themeViewModel.uiScale.collectAsState()
+            val sponsorBlockEnabled by themeViewModel.sponsorBlockEnabled.collectAsState()
+            val sponsorBlockActions by themeViewModel.sponsorBlockActions.collectAsState()
+            val sponsorBlockShowOnSeekBar by
+                themeViewModel.sponsorBlockShowOnSeekBar.collectAsState()
+            val sponsorBlockNotice by themeViewModel.sponsorBlockNotice.collectAsState()
+            val sponsorBlockMinDurationMs by
+                themeViewModel.sponsorBlockMinDurationMs.collectAsState()
+            val nonExpressiveNavigationBar by
+                themeViewModel.nonExpressiveNavigationBar.collectAsState()
+            val subscriptionSource by themeViewModel.subscriptionSource.collectAsState()
+            val subscribeTarget by themeViewModel.subscribeTarget.collectAsState()
+            val fastSubscriptionFeed by themeViewModel.fastSubscriptionFeed.collectAsState()
+            val excludedFolders by themeViewModel.excludedFolders.collectAsState()
+            val oemFixEnabled by themeViewModel.oemFixEnabled.collectAsState()
+            val manualScanEnabled by themeViewModel.manualScanEnabled.collectAsState()
+            val privateDownloadsEnabled by
+                themeViewModel.privateDownloadsEnabled.collectAsState()
+            val onboardingCompleted by themeViewModel.onboardingCompleted.collectAsState()
+            val localOnlyMode by themeViewModel.localOnlyMode.collectAsState()
+            
+            val cacheEnabled by themeViewModel.cacheEnabled.collectAsState()
+            val maxCacheSizeMb by themeViewModel.maxCacheSizeMb.collectAsState()
+            val currentCacheSize by themeViewModel.currentCacheSizeBytes.collectAsState()
+            val autoLoadQueue by themeViewModel.autoLoadQueue.collectAsState()
+            val crossfadeEnabled by themeViewModel.crossfadeEnabled.collectAsState()
+            val crossfadeAuto by themeViewModel.crossfadeAuto.collectAsState()
+            val crossfadeDurationMs by themeViewModel.crossfadeDurationMs.collectAsState()
+            val normalizeVolume by themeViewModel.normalizeVolume.collectAsState()
+            val rememberVideoBrightness by themeViewModel.rememberVideoBrightness.collectAsState()
+            val hapticsLevel by themeViewModel.hapticsLevel.collectAsState()
+            val uploadNotificationsEnabled by themeViewModel.uploadNotificationsEnabled.collectAsState()
+            
+            val isSystemDark = isSystemInDarkTheme()
+            val isDarkTheme = remember(themeMode, isSystemDark) {
+                when (themeMode) {
+                    ThemeMode.SYSTEM -> isSystemDark
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                }
+            }
+            
+            NpnMusicTheme(
+                darkTheme = isDarkTheme,
+                colorPalette = colorPalette,
+                amoledDark = amoledTheme,
+                uiScale = uiScale
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    MusicApp(
+                        pendingSharedLink = pendingSharedLink,
+                        pendingExternalVideo = pendingExternalVideo,
+                        isInPipMode = isInPipMode,
+                        appTimeLocked = appTimeLocked,
+                        onPipStateChanged = { eligible -> pipEligible = eligible },
+                        currentThemeMode = themeMode,
+                        onThemeModeChange = { themeViewModel.setThemeMode(it) },
+                        amoledTheme = amoledTheme,
+                        onAmoledThemeToggle = { themeViewModel.setAmoledTheme(it) },
+                        colorPalette = colorPalette,
+                        onColorPaletteChange = { themeViewModel.setColorPalette(it) },
+                        isDarkMode = isDarkTheme, // Derived for compatibility
+                        onThemeToggle = { isDark ->
+                            themeViewModel.setThemeMode(if (isDark) ThemeMode.DARK else ThemeMode.LIGHT)
+                        },
+                        loadLocalSongs = loadLocalSongs,
+                        onLoadLocalSongsToggle = { themeViewModel.setLoadLocalSongs(it) },
+                        ambientBackground = ambientBackground,
+                        onAmbientBackgroundToggle = { themeViewModel.setAmbientBackground(it) },
+                        playerArtworkColors = playerArtworkColors,
+                        onPlayerArtworkColorsToggle = { themeViewModel.setPlayerArtworkColors(it) },
+                        videoMode = videoMode,
+                        onVideoModeToggle = { themeViewModel.setVideoMode(it) },
+                        homeModeToggleEnabled = homeModeToggleEnabled,
+                        onHomeModeToggleEnabledChange = { themeViewModel.setHomeModeToggleEnabled(it) },
+                        videoHomeConfiguration = videoHomeConfiguration,
+                        onVideoRecommendationsEnabledChange = {
+                            themeViewModel.setVideoRecommendationsEnabled(it)
+                        },
+                        onVideoHomeDestinationVisibleChange = { destination, visible ->
+                            themeViewModel.setVideoHomeDestinationVisible(destination, visible)
+                        },
+                        onMoveVideoHomeDestination = { destination, delta ->
+                            themeViewModel.moveVideoHomeDestination(destination, delta)
+                        },
+                        spotlightHome = spotlightHome,
+                        uiScale = uiScale,
+                        onUiScaleChange = { themeViewModel.setUiScale(it) },
+                        sponsorBlockEnabled = sponsorBlockEnabled,
+                        onSponsorBlockEnabledToggle = { themeViewModel.setSponsorBlockEnabled(it) },
+                        sponsorBlockActions = sponsorBlockActions,
+                        onSponsorBlockActionChange = { category, action ->
+                            themeViewModel.setSponsorBlockAction(category, action)
+                        },
+                        onResetSponsorBlockActions = { themeViewModel.resetSponsorBlockActions() },
+                        sponsorBlockShowOnSeekBar = sponsorBlockShowOnSeekBar,
+                        onSponsorBlockShowOnSeekBarToggle = {
+                            themeViewModel.setSponsorBlockShowOnSeekBar(it)
+                        },
+                        sponsorBlockNotice = sponsorBlockNotice,
+                        onSponsorBlockNoticeToggle = { themeViewModel.setSponsorBlockNotice(it) },
+                        sponsorBlockMinDurationMs = sponsorBlockMinDurationMs,
+                        onSponsorBlockMinDurationChange = {
+                            themeViewModel.setSponsorBlockMinDurationMs(it)
+                        },
+                        onSpotlightHomeToggle = { themeViewModel.setSpotlightHome(it) },
+                        nonExpressiveNavigationBar = nonExpressiveNavigationBar,
+                        onNonExpressiveNavigationBarToggle = {
+                            themeViewModel.setNonExpressiveNavigationBar(it)
+                        },
+                        playerStyle = playerStyle,
+                        onPlayerStyleChange = { themeViewModel.setPlayerStyle(it) },
+                        saveVideoHistory = saveVideoHistory,
+                        onSaveVideoHistoryToggle = { themeViewModel.setSaveVideoHistory(it) },
+                        saveMusicHistory = saveMusicHistory,
+                        onSaveMusicHistoryToggle = { themeViewModel.setSaveMusicHistory(it) },
+                        liveDownloadUpdates = liveDownloadUpdates,
+                        onLiveDownloadUpdatesToggle = { themeViewModel.setLiveDownloadUpdates(it) },
+                        livePlaybackUpdates = livePlaybackUpdates,
+                        onLivePlaybackUpdatesToggle = { themeViewModel.setLivePlaybackUpdates(it) },
+                        timedCommentsEnabled = timedCommentsEnabled,
+                        onTimedCommentsToggle = { themeViewModel.setTimedCommentsEnabled(it) },
+                        shortsEnabled = shortsEnabled,
+                        onShortsEnabledToggle = { themeViewModel.setShortsEnabled(it) },
+                        shortsHiddenActions = shortsHiddenActions,
+                        onShortsHiddenActionsChange = { themeViewModel.setShortsHiddenActions(it) },
+                        videoQualityWifi = videoQualityWifi,
+                        onVideoQualityWifiChange = { themeViewModel.setVideoQualityWifi(it) },
+                        videoQualityMobile = videoQualityMobile,
+                        onVideoQualityMobileChange = { themeViewModel.setVideoQualityMobile(it) },
+                        preferHdr = preferHdr,
+                        onPreferHdrToggle = { themeViewModel.setPreferHdr(it) },
+                        musicQualityWifi = musicQualityWifi,
+                        onMusicQualityWifiChange = { themeViewModel.setMusicQualityWifi(it) },
+                        musicQualityMobile = musicQualityMobile,
+                        onMusicQualityMobileChange = { themeViewModel.setMusicQualityMobile(it) },
+                        subscriptionSource = subscriptionSource,
+                        onSubscriptionSourceChange = { themeViewModel.setSubscriptionSource(it) },
+                        subscribeTarget = subscribeTarget,
+                        onSubscribeTargetChange = { themeViewModel.setSubscribeTarget(it) },
+                        fastSubscriptionFeed = fastSubscriptionFeed,
+                        onFastSubscriptionFeedToggle = { themeViewModel.setFastSubscriptionFeed(it) },
+                        excludedFolders = excludedFolders,
+                        onAddExcludedFolder = { themeViewModel.addExcludedFolder(it) },
+                        onRemoveExcludedFolder = { themeViewModel.removeExcludedFolder(it) },
+                        oemFixEnabled = oemFixEnabled,
+                        onOemFixEnabledToggle = { themeViewModel.setOemFixEnabled(it) },
+                        manualScanEnabled = manualScanEnabled,
+                        onManualScanEnabledToggle = { themeViewModel.setManualScanEnabled(it) },
+                        privateDownloadsEnabled = privateDownloadsEnabled,
+                        onPrivateDownloadsEnabledToggle = {
+                            themeViewModel.setPrivateDownloadsEnabled(it)
+                        },
+                        cacheEnabled = cacheEnabled,
+                        onCacheEnabledToggle = { themeViewModel.setCacheEnabled(it) },
+                        maxCacheSizeMb = maxCacheSizeMb,
+                        onMaxCacheSizeMbChange = { themeViewModel.setMaxCacheSizeMb(it) },
+                        currentCacheSize = currentCacheSize,
+                        onClearCacheClick = { themeViewModel.clearCacheAction() },
+                        autoLoadQueue = autoLoadQueue,
+                        onAutoLoadQueueToggle = { themeViewModel.setAutoLoadQueue(it) },
+                        crossfadeEnabled = crossfadeEnabled,
+                        onCrossfadeEnabledToggle = { themeViewModel.setCrossfadeEnabled(it) },
+                        crossfadeAuto = crossfadeAuto,
+                        onCrossfadeAutoChange = { themeViewModel.setCrossfadeAuto(it) },
+                        crossfadeDurationMs = crossfadeDurationMs,
+                        onCrossfadeDurationChange = { themeViewModel.setCrossfadeDuration(it) },
+                        normalizeVolume = normalizeVolume,
+                        onNormalizeVolumeToggle = { themeViewModel.setNormalizeVolume(it) },
+                        rememberVideoBrightness = rememberVideoBrightness,
+                        onRememberVideoBrightnessToggle =
+                            { themeViewModel.setRememberVideoBrightness(it) },
+                        hapticsLevel = hapticsLevel,
+                        onHapticsLevelChange = { themeViewModel.setHapticsLevel(it) },
+                        uploadNotificationsEnabled = uploadNotificationsEnabled,
+                        onUploadNotificationsToggle =
+                            { themeViewModel.setUploadNotificationsEnabled(it) },
+                        onboardingCompleted = onboardingCompleted,
+                        onOnboardingCompleted = { themeViewModel.setOnboardingCompleted(it) },
+                        localOnlyMode = localOnlyMode,
+                        onLocalOnlyModeToggle = { themeViewModel.setLocalOnlyMode(it) }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    /**
+     * Daily time limit bookkeeping. STARTED is the whole definition of
+     * "using NPN MUSIC" here: foregrounded, on screen, in front of the user.
+     * PiP counts as background - the video is a floating window, not app use.
+     */
+    override fun onStart() {
+        super.onStart()
+        foregroundedAtMs = android.os.SystemClock.elapsedRealtime()
+        tickAppTime()
+        appTimeTicker = lifecycleScope.launch {
+            while (isActive) {
+                delay(30_000L)
+                chargeForegroundTime()
+                tickAppTime()
+            }
+        }
+    }
+
+    override fun onStop() {
+        appTimeTicker?.cancel()
+        appTimeTicker = null
+        chargeForegroundTime()
+        super.onStop()
+    }
+
+    /** Flush the time since the last marker into today's total. */
+    private fun chargeForegroundTime() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (foregroundedAtMs == 0L || appTimeLocked) {
+            // Locked sessions are deliberately uncounted: sitting on the lock
+            // screen must not eat the budget, and the marker still moves so a
+            // midnight rollover or budget raise resumes cleanly.
+            foregroundedAtMs = now
+            return
+        }
+        val prefs = com.npnmusic.app.data.ThemePreferences(applicationContext)
+        val shouldTrack = prefs.isTimeLimitEnabled() &&
+            com.npnmusic.app.data.AppTimeLimit.budgetMinutesForToday(
+                com.npnmusic.app.data.AppTimeLimit.parseBudgets(
+                    prefs.getTimeLimitBudgets()
+                )
+            ) > 0
+        if (shouldTrack) {
+            com.npnmusic.app.data.AppTimeLimit.addForegroundMillis(
+                this,
+                now - foregroundedAtMs
+            )
+        }
+        foregroundedAtMs = now
+    }
+
+    private fun tickAppTime() {
+        val prefs = com.npnmusic.app.data.ThemePreferences(applicationContext)
+        appTimeLocked = com.npnmusic.app.data.AppTimeLimit.isLocked(
+            this,
+            prefs.isTimeLimitEnabled(),
+            prefs.getTimeLimitBudgets()
+        )
+    }
+
+    /**
+     * Entering PiP on the way out of the app.
+     *
+     * API 31+ is already armed through setAutoEnterEnabled for the smooth
+     * gesture-navigation transition. Calling enterPictureInPictureMode here as
+     * well replaces the prepared action list on OxygenOS 12, leaving PiP with
+     * only the MediaSession pause button, so the explicit path is API 30 only.
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        if (!pipEligible || isInPipMode || isInPictureInPictureMode) return
+        enterPipMode(this)
+    }
+
+    /**
+     * A link shared into NPN MUSIC while it was already running is delivered here
+     * rather than through a fresh onCreate, thanks to singleTop.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeSharedLink(intent)
+    }
+
+    /**
+     * Pick up the YouTube link an intent carries, if it has one, and neutralize
+     * the intent so it cannot fire twice - the activity is recreated on theme
+     * and locale changes, and would otherwise replay the same link each time.
+     */
+    private fun takeSharedLink(intent: Intent?) {
+        if (intent == null) return
+        // A video file is checked for first: an "open with" on a video puts the
+        // file in the same `data` field a YouTube link would use, and letting
+        // the link path see it first would turn a playable file into "no
+        // YouTube link found in what you shared".
+        val videoUri = intent.externalVideoUri()
+        if (videoUri != null) {
+            // Take the grant for as long as the process lives where the sender
+            // offered a persistable one; without it the URI stops resolving as
+            // soon as the sending activity goes away, which on some file
+            // managers is immediately.
+            if (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        videoUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            neutralize(intent)
+            pendingExternalVideo = PendingExternalVideo(videoUri, ++sharedLinkCounter)
+            return
+        }
+        val text = intent.sharedLinkText() ?: return
+        neutralize(intent)
+        pendingSharedLink = PendingSharedLink(text, ++sharedLinkCounter)
+    }
+
+    /**
+     * Strip an intent of what made it actionable, so it cannot fire twice. The
+     * activity is recreated on theme and locale changes and would otherwise
+     * replay the same hand-off each time.
+     */
+    private fun neutralize(intent: Intent) {
+        intent.action = Intent.ACTION_MAIN
+        intent.data = null
+        intent.type = null
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.removeExtra(Intent.EXTRA_STREAM)
+    }
+}
+
+@Composable
+fun MusicApp(
+    pendingSharedLink: PendingSharedLink?,
+    /** A video file handed in by another app, waiting to be played. */
+    pendingExternalVideo: PendingExternalVideo?,
+    isInPipMode: Boolean,
+
+    /**
+     * The daily time limit's lock. Owned by the activity's ticker rather
+     * than a flow: the decision fresh-reads preferences every tick, and the
+     * only consumer is this overlay.
+     */
+    appTimeLocked: Boolean = false,
+    onPipStateChanged: (eligible: Boolean) -> Unit,
+    currentThemeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    amoledTheme: Boolean,
+    onAmoledThemeToggle: (Boolean) -> Unit,
+    colorPalette: String,
+    onColorPaletteChange: (String) -> Unit,
+    isDarkMode: Boolean,
+    onThemeToggle: (Boolean) -> Unit,
+    loadLocalSongs: Boolean,
+    onLoadLocalSongsToggle: (Boolean) -> Unit,
+    ambientBackground: Boolean,
+    onAmbientBackgroundToggle: (Boolean) -> Unit,
+    playerArtworkColors: Boolean,
+    onPlayerArtworkColorsToggle: (Boolean) -> Unit,
+    videoMode: Boolean,
+    onVideoModeToggle: (Boolean) -> Unit,
+    homeModeToggleEnabled: Boolean,
+    onHomeModeToggleEnabledChange: (Boolean) -> Unit,
+    videoHomeConfiguration: com.npnmusic.app.data.VideoHomeConfiguration,
+    onVideoRecommendationsEnabledChange: (Boolean) -> Unit,
+    onVideoHomeDestinationVisibleChange: (
+        com.npnmusic.app.data.VideoHomeDestination,
+        Boolean,
+    ) -> Unit,
+    onMoveVideoHomeDestination: (com.npnmusic.app.data.VideoHomeDestination, Int) -> Unit,
+    spotlightHome: Boolean,
+    uiScale: Float,
+    onUiScaleChange: (Float) -> Unit,
+    sponsorBlockEnabled: Boolean,
+    onSponsorBlockEnabledToggle: (Boolean) -> Unit,
+    sponsorBlockActions: Map<com.npnmusic.app.data.SponsorCategory, com.npnmusic.app.data.SegmentAction>,
+    onSponsorBlockActionChange: (com.npnmusic.app.data.SponsorCategory, com.npnmusic.app.data.SegmentAction) -> Unit,
+    onResetSponsorBlockActions: () -> Unit,
+    sponsorBlockShowOnSeekBar: Boolean,
+    onSponsorBlockShowOnSeekBarToggle: (Boolean) -> Unit,
+    sponsorBlockNotice: Boolean,
+    onSponsorBlockNoticeToggle: (Boolean) -> Unit,
+    sponsorBlockMinDurationMs: Long,
+    onSponsorBlockMinDurationChange: (Long) -> Unit,
+    onSpotlightHomeToggle: (Boolean) -> Unit,
+    nonExpressiveNavigationBar: Boolean,
+    onNonExpressiveNavigationBarToggle: (Boolean) -> Unit,
+    playerStyle: PlayerStyle,
+    onPlayerStyleChange: (PlayerStyle) -> Unit,
+    saveVideoHistory: Boolean,
+    onSaveVideoHistoryToggle: (Boolean) -> Unit,
+    saveMusicHistory: Boolean,
+    onSaveMusicHistoryToggle: (Boolean) -> Unit,
+    liveDownloadUpdates: Boolean,
+    onLiveDownloadUpdatesToggle: (Boolean) -> Unit,
+    livePlaybackUpdates: Boolean,
+    onLivePlaybackUpdatesToggle: (Boolean) -> Unit,
+    timedCommentsEnabled: Boolean,
+    onTimedCommentsToggle: (Boolean) -> Unit,
+    shortsEnabled: Boolean,
+    onShortsEnabledToggle: (Boolean) -> Unit,
+    shortsHiddenActions: Set<String>,
+    onShortsHiddenActionsChange: (Set<String>) -> Unit,
+    videoQualityWifi: String,
+    onVideoQualityWifiChange: (String) -> Unit,
+    videoQualityMobile: String,
+    onVideoQualityMobileChange: (String) -> Unit,
+    preferHdr: Boolean,
+    onPreferHdrToggle: (Boolean) -> Unit,
+    musicQualityWifi: String,
+    onMusicQualityWifiChange: (String) -> Unit,
+    musicQualityMobile: String,
+    onMusicQualityMobileChange: (String) -> Unit,
+    subscriptionSource: String,
+    onSubscriptionSourceChange: (String) -> Unit,
+    subscribeTarget: String,
+    onSubscribeTargetChange: (String) -> Unit,
+    fastSubscriptionFeed: Boolean,
+    onFastSubscriptionFeedToggle: (Boolean) -> Unit,
+    excludedFolders: Set<String>,
+    onAddExcludedFolder: (String) -> Unit,
+    onRemoveExcludedFolder: (String) -> Unit,
+    cacheEnabled: Boolean,
+    onCacheEnabledToggle: (Boolean) -> Unit,
+    maxCacheSizeMb: Long,
+    onMaxCacheSizeMbChange: (Long) -> Unit,
+    currentCacheSize: Long,
+    onClearCacheClick: () -> Unit,
+    autoLoadQueue: Boolean,
+    onAutoLoadQueueToggle: (Boolean) -> Unit,
+    crossfadeEnabled: Boolean,
+    onCrossfadeEnabledToggle: (Boolean) -> Unit,
+    crossfadeAuto: Boolean,
+    onCrossfadeAutoChange: (Boolean) -> Unit,
+    crossfadeDurationMs: Int,
+    onCrossfadeDurationChange: (Int) -> Unit,
+    normalizeVolume: Boolean,
+    onNormalizeVolumeToggle: (Boolean) -> Unit,
+    rememberVideoBrightness: Boolean,
+    onRememberVideoBrightnessToggle: (Boolean) -> Unit,
+    hapticsLevel: String,
+    onHapticsLevelChange: (String) -> Unit,
+    uploadNotificationsEnabled: Boolean,
+    onUploadNotificationsToggle: (Boolean) -> Unit,
+    oemFixEnabled: Boolean,
+    onOemFixEnabledToggle: (Boolean) -> Unit,
+    manualScanEnabled: Boolean,
+    onManualScanEnabledToggle: (Boolean) -> Unit,
+    privateDownloadsEnabled: Boolean,
+    onPrivateDownloadsEnabledToggle: (Boolean) -> Unit,
+    onboardingCompleted: Boolean,
+    onOnboardingCompleted: (Boolean) -> Unit,
+    localOnlyMode: Boolean,
+    onLocalOnlyModeToggle: (Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val navController = rememberNavController()
+    // Scope the player VM to the ViewModelStore so it survives configuration
+    // changes and onCleared() actually runs (releasing the MediaController).
+    // Application context is used so the Activity isn't retained.
+    val playerViewModel: PlayerViewModel = viewModel {
+        PlayerViewModel(context.applicationContext)
+    }
+    val homeViewModel: HomeViewModel = viewModel()
+
+    val videoPlayerViewModel: com.npnmusic.app.ui.video.VideoPlayerViewModel = viewModel()
+    val shortsPlayerViewModel: com.npnmusic.app.ui.shorts.ShortsPlayerViewModel = viewModel()
+
+    // Changing content modes is a clean hand-off: no player from the previous
+    // mode should remain visible or continue playing after the switch. Route
+    // every mode toggle through the same close actions used by the players'
+    // own dismiss buttons, while ignoring callbacks that repeat the current
+    // value (including preference restoration during composition).
+    val switchPlaybackMode: (Boolean) -> Unit = { nextVideoMode ->
+        if (nextVideoMode != videoMode) {
+            playerViewModel.clearPlayer()
+            videoPlayerViewModel.closePlayer()
+            shortsPlayerViewModel.close()
+            onVideoModeToggle(nextVideoMode)
+        }
+    }
+
+    // A live broadcast that turned up in the Shorts feed. The Shorts player
+    // cannot present one honestly (no chat, and a seek bar for a duration that
+    // does not exist), so it closes itself and the stream reopens here, where
+    // the vertical live layout lives.
+    androidx.compose.runtime.LaunchedEffect(shortsPlayerViewModel) {
+        shortsPlayerViewModel.liveHandoff.collect { liveVideo ->
+            videoPlayerViewModel.playVideo(liveVideo)
+        }
+    }
+
+    /**
+     * Opens a creator's page from anywhere: a feed card, a search result, the
+     * player's channel row, the Subscriptions tab, or a shared link.
+     *
+     * **The two overlays step out of the way rather than being drawn over.**
+     * The channel screen is a NavHost destination, and both players live above
+     * the NavHost, so an expanded video player would simply cover it. Dropping
+     * the video to its mini bar is also the behaviour worth having on its own
+     * merits: the video keeps playing while its creator's page is read, which
+     * is exactly what someone tapping a channel name mid-video wants. Shorts
+     * close outright, because that overlay is full-bleed with no minimised form
+     * to fall back to.
+     *
+     * `launchSingleTop` is deliberately absent: opening channel B from channel
+     * A's "Featured channels" shelf has to push a second entry, or back from B
+     * would leave the app rather than return to A.
+     */
+    val openChannel: (String) -> Unit = openChannel@{ channelId ->
+        if (channelId.isBlank()) return@openChannel
+        videoPlayerViewModel.setExpanded(false)
+        shortsPlayerViewModel.close()
+        navController.navigate("channel/${android.net.Uri.encode(channelId)}")
+    }
+
+    // One launch contract for every Shorts surface. The preference controls
+    // the Home shelf and the destination, not whether a Short exists elsewhere:
+    // channel pages keep their Shorts, but open them in the ordinary watch page
+    // when the endless swipe player is disabled.
+    val openShorts: (List<com.npnmusic.app.data.ShortsItem>, Int) -> Unit =
+        openShorts@{ shorts, index ->
+            if (shorts.isEmpty()) return@openShorts
+            val selectedShort = shorts.getOrNull(index.coerceIn(0, shorts.lastIndex))
+                ?: return@openShorts
+            // Shorts always use the dedicated vertical feed. The setting only
+            // controls the Home shelf; it must never silently turn a Short into
+            // a normal video player.
+            videoPlayerViewModel.exoPlayer?.pause()
+            shortsPlayerViewModel.open(shorts, index)
+        }
+
+    // Music, video and Shorts are mutually exclusive: whichever pipeline
+    // starts playing pauses the other two. System audio focus alone is not
+    // reliable between players inside the same app, so this is enforced
+    // explicitly. Each effect only fires on a transition to playing, so
+    // pausing one player never re-triggers the others.
+    val isMusicPlaying by playerViewModel.isPlaying.collectAsState()
+    val isVideoPlaying by videoPlayerViewModel.isPlaying.collectAsState()
+    val isShortsPlaying by shortsPlayerViewModel.isPlaying.collectAsState()
+    val pendingSongDownload by playerViewModel.pendingSongDownload.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(isMusicPlaying) {
+        if (isMusicPlaying) {
+            videoPlayerViewModel.pause()
+            shortsPlayerViewModel.pause()
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(isVideoPlaying) {
+        if (isVideoPlaying) {
+            playerViewModel.pause()
+            shortsPlayerViewModel.pause()
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(isShortsPlaying) {
+        if (isShortsPlaying) {
+            playerViewModel.pause()
+            videoPlayerViewModel.pause()
+        }
+    }
+
+    // Video overlay state, needed by HomeScreen so bottom-anchored UI (FABs)
+    // and the music mini player can stay clear of the video mini player.
+    val overlayVideo by videoPlayerViewModel.currentVideo.collectAsState()
+    val isVideoOverlayExpanded by videoPlayerViewModel.isExpanded.collectAsState()
+    val hasVideoMiniPlayer = overlayVideo != null && !isVideoOverlayExpanded
+    val musicPillVisible = playerViewModel.currentSong.collectAsState().value != null
+
+    // The floating nav bar and the music pill both live inside HomeScreen, so
+    // they exist on the "home" route and nowhere else. The video overlay is
+    // drawn above the NavHost and therefore renders on every route, so it has
+    // to be told what is actually underneath it rather than assuming: reserving
+    // their height unconditionally is what left the video mini bar hovering in
+    // empty space over Settings, Downloads, Stats and channel pages.
+    val currentRoute = navController.currentBackStackEntryAsState()
+        .value?.destination?.route
+    val onHomeRoute = currentRoute == "home"
+    val navBarReserve = if (nonExpressiveNavigationBar) {
+        NON_EXPRESSIVE_NAV_BAR_RESERVE
+    } else {
+        EXPRESSIVE_NAV_BAR_RESERVE
+    }
+    val videoMiniBottomChrome = when {
+        !onHomeRoute -> 0.dp
+        // Stacked above the music pill rather than on top of it, when both
+        // players are alive at once.
+        musicPillVisible -> navBarReserve + MUSIC_PILL_RESERVE
+        else -> navBarReserve
+    }
+
+    // Home's floating toolbar hides as a feed is scrolled, and the mini bar
+    // parked above it has to come down with it or it floats over the strip the
+    // toolbar left behind. The state is created here rather than inside
+    // HomeScreen because this overlay is a sibling of the NavHost and cannot
+    // read anything HomeScreen provides. Only the floating variant hides; the
+    // standard NavigationBar is pinned, and off the home route there is no
+    // toolbar at all.
+    val floatingToolbarState = androidx.compose.material3.rememberFloatingToolbarState()
+    val videoMiniFollowDistancePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        if (!onHomeRoute || nonExpressiveNavigationBar) 0f
+        else (videoMiniBottomChrome - VIDEO_MINI_RESTING_GAP)
+            .coerceAtLeast(0.dp).toPx()
+    }
+    val videoMiniFollowOffsetPx: () -> Float = {
+        videoMiniFollowDistancePx *
+            floatingToolbarState.hiddenFraction()
+    }
+
+    // Keep the Activity's PiP inputs current. It needs them outside the
+    // composition, in onUserLeaveHint on Android 11. Match the same proven 4.5
+    // eligibility used by VideoPipController: bounds and playback state are not
+    // prerequisites for entering PiP.
+    androidx.compose.runtime.SideEffect {
+        onPipStateChanged(overlayVideo != null && isVideoOverlayExpanded)
+    }
+
+    // Keep the ViewModel's PiP flag current so it can suppress auto-play
+    // (advancing to the next video while in PiP means the user returns to
+    // a video they did not put there).
+    androidx.compose.runtime.LaunchedEffect(isInPipMode) {
+        videoPlayerViewModel.setInPipMode(isInPipMode)
+    }
+
+    // Opens YouTube links shared into the app. Composed above the PiP
+    // early return so its remembered deduplication token survives PiP
+    // transitions; disabled while in PiP so it does not try to navigate
+    // or start a new video inside the tiny window.
+    SharedLinkHandler(
+        pendingLink = pendingSharedLink,
+        enabled = onboardingCompleted && !isInPipMode,
+        localOnlyMode = localOnlyMode,
+        homeViewModel = homeViewModel,
+        playerViewModel = playerViewModel,
+        videoPlayerViewModel = videoPlayerViewModel,
+        onNavigateHome = {
+            navController.navigate("home") {
+                popUpTo("home") { inclusive = false }
+                launchSingleTop = true
+            }
+        },
+        onOpenChannel = openChannel
+    )
+
+    com.npnmusic.app.ui.video.ExternalVideoHandler(
+        pending = pendingExternalVideo,
+        // Deliberately not gated on PiP, unlike the shared-link handler above.
+        // A file hand-off is an explicit "play this now", and the window it
+        // would replace is the one still playing the previous video - holding
+        // it until PiP happens to end is what left the two fighting.
+        enabled = onboardingCompleted,
+        videoPlayerViewModel = videoPlayerViewModel,
+        onNavigateHome = {
+            navController.navigate("home") {
+                popUpTo("home") { inclusive = false }
+                launchSingleTop = true
+            }
+        }
+    )
+
+    // Drives the PiP window's shape and its transport controls. Composed above
+    // the early return so the package-scoped receiver remains alive when the
+    // normal app UI is replaced by the dedicated video-only PiP surface.
+    com.npnmusic.app.ui.video.VideoPipController(viewModel = videoPlayerViewModel)
+
+    // In system PiP the app is just a video surface. Returning here keeps the
+    // NavHost, both players and every overlay out of the composition entirely,
+    // rather than letting them draw and animate behind a window nobody can see
+    // them in.
+    if (isInPipMode) {
+        com.npnmusic.app.ui.video.PipVideoSurface(viewModel = videoPlayerViewModel)
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = "home"
+        ) {
+            composable("onboarding") {
+                OnboardingScreen(
+                    currentThemeMode = currentThemeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    loadLocalSongs = loadLocalSongs,
+                    onLoadLocalSongsToggle = onLoadLocalSongsToggle,
+                    ambientBackground = ambientBackground,
+                    onAmbientBackgroundToggle = onAmbientBackgroundToggle,
+                    videoMode = videoMode,
+                    onVideoModeToggle = switchPlaybackMode,
+                    homeModeToggleEnabled = homeModeToggleEnabled,
+                    onHomeModeToggleEnabledChange = onHomeModeToggleEnabledChange,
+                    shortsEnabled = shortsEnabled,
+                    onShortsEnabledToggle = onShortsEnabledToggle,
+                    spotlightHome = spotlightHome,
+                    onSpotlightHomeChange = onSpotlightHomeToggle,
+                    playerStyle = playerStyle,
+                    onPlayerStyleChange = onPlayerStyleChange,
+                    crossfadeEnabled = crossfadeEnabled,
+                    onCrossfadeEnabledToggle = onCrossfadeEnabledToggle,
+                    manualScanEnabled = manualScanEnabled,
+                    onManualScanEnabledToggle = onManualScanEnabledToggle,
+                    onFinish = {
+                        onOnboardingCompleted(true)
+                        navController.navigate("home") {
+                            popUpTo("onboarding") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+
+            composable("home") {
+                HomeScreen(
+                    onSongClick = { song ->
+                        playerViewModel.playSong(song)
+                    },
+                    playerViewModel = playerViewModel,
+                    viewModel = homeViewModel,
+                    isDarkMode = isDarkMode,
+                    onThemeToggle = onThemeToggle,
+                    onNavigateToSettings = { navController.navigate("settings") },
+                    onNavigateToDownloads = { navController.navigate("downloads") },
+                    onNavigateToStats = { navController.navigate("stats") },
+                    onNavigateToSubscriptions = { navController.navigate("subscriptions") },
+                    onNavigateToUpdate = { navController.navigate("update") },
+                    onNavigateToVideoPlayer = { video ->
+                        videoPlayerViewModel.playVideo(video)
+                    },
+                    onPlayDownloadedVideos = { videos, selected ->
+                        videoPlayerViewModel.playDownloadedVideos(videos, selected)
+                    },
+                    onPlayDeviceVideos = { videos, selected ->
+                        videoPlayerViewModel.playDeviceVideos(videos, selected)
+                    },
+                    onPlayVideoQueue = { queue ->
+                        videoPlayerViewModel.playQueue(queue)
+                    },
+                    onEnqueueVideo = { video, playNext ->
+                        videoPlayerViewModel.enqueueVideo(video, playNext)
+                    },
+                    onOpenShorts = openShorts,
+                    onOpenChannel = openChannel,
+                    shortsEnabled = shortsEnabled,
+                    loadLocalSongs = loadLocalSongs,
+                    excludedFolders = excludedFolders,
+                    ambientBackground = ambientBackground,
+                    playerArtworkColors = playerArtworkColors,
+                    videoMode = videoMode,
+                    onVideoModeToggle = switchPlaybackMode,
+                    showModeToggle = homeModeToggleEnabled,
+                    videoHomeConfiguration = videoHomeConfiguration,
+                    floatingToolbarState = floatingToolbarState,
+                    playerStyle = playerStyle,
+                    onPlayerStyleChange = onPlayerStyleChange,
+                    manualScan = manualScanEnabled,
+                    localOnly = localOnlyMode,
+                    hasVideoMiniPlayer = hasVideoMiniPlayer,
+                    hasExpandedVideoPlayer = overlayVideo != null && isVideoOverlayExpanded,
+                    spotlightHome = spotlightHome,
+                    nonExpressiveNavigationBar = nonExpressiveNavigationBar
+                )
+            }
+            composable(
+                route = "settings",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.settings.SettingsScreen(
+                    currentThemeMode = currentThemeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    amoledTheme = amoledTheme,
+                    onAmoledThemeToggle = onAmoledThemeToggle,
+                    colorPalette = colorPalette,
+                    onNavigateToColorPalette = { navController.navigate("color_palette") },
+                    onNavigateToSubscriptions = { navController.navigate("subscriptions") },
+                    onNavigateToNotInterested = { navController.navigate("not_interested") },
+                    onNavigateToBackup = { navController.navigate("backup") },
+                    onNavigateToReportBug = { navController.navigate("report") },
+                    onNavigateToTimeLimit = { navController.navigate("app_time_limit") },
+                    loadLocalSongs = loadLocalSongs,
+                    onLoadLocalSongsToggle = onLoadLocalSongsToggle,
+                    ambientBackground = ambientBackground,
+                    onAmbientBackgroundToggle = onAmbientBackgroundToggle,
+                    playerArtworkColors = playerArtworkColors,
+                    onPlayerArtworkColorsToggle = onPlayerArtworkColorsToggle,
+                    videoMode = videoMode,
+                    onVideoModeToggle = switchPlaybackMode,
+                    homeModeToggleEnabled = homeModeToggleEnabled,
+                    onHomeModeToggleChange = onHomeModeToggleEnabledChange,
+                    videoHomeConfiguration = videoHomeConfiguration,
+                    onVideoRecommendationsEnabledChange =
+                        onVideoRecommendationsEnabledChange,
+                    onVideoHomeDestinationVisibleChange =
+                        onVideoHomeDestinationVisibleChange,
+                    onMoveVideoHomeDestination = onMoveVideoHomeDestination,
+                    spotlightHome = spotlightHome,
+                    onSpotlightHomeToggle = onSpotlightHomeToggle,
+                    nonExpressiveNavigationBar = nonExpressiveNavigationBar,
+                    onNonExpressiveNavigationBarToggle =
+                        onNonExpressiveNavigationBarToggle,
+                    playerStyle = playerStyle,
+                    onPlayerStyleChange = onPlayerStyleChange,
+                    saveVideoHistory = saveVideoHistory,
+                    onSaveVideoHistoryToggle = onSaveVideoHistoryToggle,
+                    saveMusicHistory = saveMusicHistory,
+                    onSaveMusicHistoryToggle = onSaveMusicHistoryToggle,
+                    liveDownloadUpdates = liveDownloadUpdates,
+                    onLiveDownloadUpdatesToggle = onLiveDownloadUpdatesToggle,
+                    livePlaybackUpdates = livePlaybackUpdates,
+                    onLivePlaybackUpdatesToggle = onLivePlaybackUpdatesToggle,
+                    timedCommentsEnabled = timedCommentsEnabled,
+                    onTimedCommentsToggle = onTimedCommentsToggle,
+                    shortsEnabled = shortsEnabled,
+                    onShortsEnabledToggle = onShortsEnabledToggle,
+                    shortsHiddenActions = shortsHiddenActions,
+                    onShortsHiddenActionsChange = onShortsHiddenActionsChange,
+                    videoQualityWifi = videoQualityWifi,
+                    onVideoQualityWifiChange = onVideoQualityWifiChange,
+                    videoQualityMobile = videoQualityMobile,
+                    onVideoQualityMobileChange = onVideoQualityMobileChange,
+                    preferHdr = preferHdr,
+                    onPreferHdrToggle = onPreferHdrToggle,
+                    musicQualityWifi = musicQualityWifi,
+                    onMusicQualityWifiChange = onMusicQualityWifiChange,
+                    musicQualityMobile = musicQualityMobile,
+                    onMusicQualityMobileChange = onMusicQualityMobileChange,
+                    subscriptionSource = subscriptionSource,
+                    onSubscriptionSourceChange = onSubscriptionSourceChange,
+                    subscribeTarget = subscribeTarget,
+                    onSubscribeTargetChange = onSubscribeTargetChange,
+                    fastSubscriptionFeed = fastSubscriptionFeed,
+                    onFastSubscriptionFeedToggle = onFastSubscriptionFeedToggle,
+                    excludedFolders = excludedFolders,
+                    onAddExcludedFolder = onAddExcludedFolder,
+                    onRemoveExcludedFolder = onRemoveExcludedFolder,
+                    homeViewModel = homeViewModel,
+                    onLogoutClick = { 
+                        homeViewModel.logout()
+                    },
+                    onBackClick = { navController.popBackStack() },
+                    cacheEnabled = cacheEnabled,
+                    onCacheEnabledToggle = onCacheEnabledToggle,
+                    maxCacheSizeMb = maxCacheSizeMb,
+                    onMaxCacheSizeMbChange = onMaxCacheSizeMbChange,
+                    currentCacheSize = currentCacheSize,
+                    onClearCacheClick = onClearCacheClick,
+                    autoLoadQueue = autoLoadQueue,
+                    onAutoLoadQueueToggle = onAutoLoadQueueToggle,
+                    crossfadeEnabled = crossfadeEnabled,
+                    onCrossfadeEnabledToggle = onCrossfadeEnabledToggle,
+                    crossfadeAuto = crossfadeAuto,
+                    onCrossfadeAutoChange = onCrossfadeAutoChange,
+                    crossfadeDurationMs = crossfadeDurationMs,
+                    onCrossfadeDurationChange = onCrossfadeDurationChange,
+                    normalizeVolume = normalizeVolume,
+                    onNormalizeVolumeToggle = onNormalizeVolumeToggle,
+                    rememberVideoBrightness = rememberVideoBrightness,
+                    onRememberVideoBrightnessToggle = onRememberVideoBrightnessToggle,
+                    hapticsLevel = hapticsLevel,
+                    onHapticsLevelChange = onHapticsLevelChange,
+                    uploadNotificationsEnabled = uploadNotificationsEnabled,
+                    onUploadNotificationsToggle = onUploadNotificationsToggle,
+                    oemFixEnabled = oemFixEnabled,
+                    onOemFixEnabledToggle = onOemFixEnabledToggle,
+                    manualScanEnabled = manualScanEnabled,
+                    onManualScanEnabledToggle = onManualScanEnabledToggle,
+                    privateDownloadsEnabled = privateDownloadsEnabled,
+                    onPrivateDownloadsEnabledToggle = onPrivateDownloadsEnabledToggle,
+                    onNavigateToUpdate = { navController.navigate("update") },
+                    localOnlyMode = localOnlyMode,
+                    onLocalOnlyModeToggle = onLocalOnlyModeToggle,
+                    uiScale = uiScale,
+                    onUiScaleChange = onUiScaleChange,
+                    sponsorBlockEnabled = sponsorBlockEnabled,
+                    onSponsorBlockEnabledToggle = onSponsorBlockEnabledToggle,
+                    sponsorBlockActions = sponsorBlockActions,
+                    onSponsorBlockActionChange = onSponsorBlockActionChange,
+                    onResetSponsorBlockActions = onResetSponsorBlockActions,
+                    sponsorBlockShowOnSeekBar = sponsorBlockShowOnSeekBar,
+                    onSponsorBlockShowOnSeekBarToggle = onSponsorBlockShowOnSeekBarToggle,
+                    sponsorBlockNotice = sponsorBlockNotice,
+                    onSponsorBlockNoticeToggle = onSponsorBlockNoticeToggle,
+                    sponsorBlockMinDurationMs = sponsorBlockMinDurationMs,
+                    onSponsorBlockMinDurationChange = onSponsorBlockMinDurationChange
+                )
+            }
+            composable(
+                route = "color_palette",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.theme.ColorPaletteScreen(
+                    currentPalette = colorPalette,
+                    onPaletteSelected = onColorPaletteChange,
+                    isDarkMode = isDarkMode,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = "subscriptions",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.video.SubscriptionsManagerScreen(
+                    viewModel = homeViewModel,
+                    onBack = { navController.popBackStack() },
+                    // The sign-in dialog lives on the home screen, so a login
+                    // ask from here has to go back for it rather than opening a
+                    // second WebView on top of a settings sub-screen.
+                    onLoginClick = { navController.popBackStack("home", inclusive = false) }
+                )
+            }
+            composable(
+                route = "backup",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.settings.BackupScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = "not_interested",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.video.NotInterestedScreen(
+                    viewModel = homeViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            // A creator's page. The argument is normally a UC id, may be an
+            // @handle/full URL from a shared link, or a video:<id> fallback
+            // when a modern feed card omitted its creator endpoint. The screen
+            // resolves whichever it was given without starting that video.
+            composable(
+                route = "channel/{channelId}",
+                arguments = listOf(
+                    androidx.navigation.navArgument("channelId") {
+                        type = androidx.navigation.NavType.StringType
+                    }
+                ),
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { -it / 3 }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) { entry ->
+                val channelArg = entry.arguments?.getString("channelId").orEmpty()
+                com.npnmusic.app.ui.channel.ChannelScreen(
+                    channelId = channelArg,
+                    homeViewModel = homeViewModel,
+                    onBack = { navController.popBackStack() },
+                    onPlayVideo = { video -> videoPlayerViewModel.playVideo(video) },
+                    onPlayQueue = { queue -> videoPlayerViewModel.playQueue(queue) },
+                    onOpenShorts = openShorts,
+                    // A channel opened from inside a channel is a new entry, so
+                    // back walks the trail of creators the user actually followed.
+                    onOpenChannel = openChannel,
+                    onEnqueueVideo = { video, playNext ->
+                        videoPlayerViewModel.enqueueVideo(video, playNext)
+                    },
+                    // The sign-in dialog lives on the home screen, so a login ask
+                    // from here goes back for it rather than opening a second
+                    // WebView on top of a detail screen - same rule as the
+                    // subscriptions manager above.
+                    onLoginClick = { navController.popBackStack("home", inclusive = false) },
+                    // The music artist page lives inside the Library tab rather
+                    // than on a route of its own, so the cross-link goes home
+                    // and asks for it; HomeScreen routes to the tab and clears
+                    // the request as it renders.
+                    onOpenMusicArtist = { _, name ->
+                        homeViewModel.requestArtistPage(name)
+                        navController.popBackStack("home", inclusive = false)
+                    }
+                )
+            }
+            composable(
+                route = "downloads",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                val downloadedSongs by playerViewModel.downloadedSongs.collectAsState()
+                val downloadedVideos by playerViewModel.downloadedVideos.collectAsState()
+                val downloadProgress by playerViewModel.downloadProgress.collectAsState()
+                com.npnmusic.app.ui.downloads.DownloadsScreen(
+                    downloadedSongs = downloadedSongs,
+                    downloadedVideos = downloadedVideos,
+                    activeDownloads = downloadProgress,
+                    onBack = { navController.popBackStack() },
+                    onPlaySong = { song ->
+                        playerViewModel.playSong(song)
+                    },
+                    onPlayQueue = { songs, song ->
+                        playerViewModel.playQueue(songs, song)
+                    },
+                    onPlayVideo = { videos, video ->
+                        videoPlayerViewModel.playDownloadedVideos(videos, video)
+                    },
+                    onDeleteDownload = { songId ->
+                        playerViewModel.deleteDownload(songId)
+                    },
+                    onDeleteVideo = { videoId ->
+                        playerViewModel.deleteVideoDownload(videoId)
+                    },
+                    onCancelDownload = { songId ->
+                        playerViewModel.cancelDownload(songId)
+                    },
+                    onRetryDownload = { request ->
+                        playerViewModel.retryDownload(request)
+                    },
+                    onCancelAll = { playerViewModel.cancelAllDownloads() }
+                )
+            }
+            composable(
+                route = "stats",
+                enterTransition = { 
+                    slideInHorizontally(
+                        initialOffsetX = { it },
+                        animationSpec = androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                    ) + fadeIn(animationSpec = androidx.compose.animation.core.tween(400))
+                },
+                exitTransition = { 
+                    slideOutHorizontally(
+                        targetOffsetX = { it },
+                        animationSpec = androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                    ) + fadeOut(animationSpec = androidx.compose.animation.core.tween(400))
+                },
+                popEnterTransition = { 
+                    slideInHorizontally(
+                        initialOffsetX = { -it / 3 },
+                        animationSpec = androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                    ) + fadeIn(animationSpec = androidx.compose.animation.core.tween(400))
+                },
+                popExitTransition = { 
+                    slideOutHorizontally(
+                        targetOffsetX = { it },
+                        animationSpec = androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                    ) + fadeOut(animationSpec = androidx.compose.animation.core.tween(400))
+                }
+            ) {
+                com.npnmusic.app.ui.library.StatsScreen(
+                    onBack = { navController.popBackStack() },
+                    viewModel = homeViewModel,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 160.dp)
+                )
+            }
+            composable(
+                route = "update",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                // Local Only is handled inside the screen rather than by
+                // replacing it. The installed version, build, ABI and Android
+                // version are on the device already, and the full-screen notice
+                // hid all of it behind a page with no visible way back.
+                com.npnmusic.app.ui.settings.UpdateScreen(
+                    onBack = { navController.popBackStack() },
+                    localOnlyMode = localOnlyMode
+                )
+            }
+            composable(
+                route = "report",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.report.ReportBugScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = "app_time_limit",
+                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+            ) {
+                com.npnmusic.app.ui.applock.AppTimeLimitScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+        
+        com.npnmusic.app.ui.video.VideoPlayerOverlay(
+            viewModel = videoPlayerViewModel,
+            timedCommentsEnabled = timedCommentsEnabled,
+            onOpenChannel = openChannel,
+            hostBottomChrome = videoMiniBottomChrome,
+            hostChromeFollowOffsetPx = videoMiniFollowOffsetPx
+        )
+
+        // Shorts sit above everything, including the video player overlay. The
+        // host remains available because the setting hides only Home's shelf;
+        // the shared launch contract above decides between this swipe player
+        // and the ordinary video player for every other surface.
+        com.npnmusic.app.ui.shorts.ShortsPlayerOverlay(
+            viewModel = shortsPlayerViewModel,
+            hiddenActions = shortsHiddenActions,
+            onOpenChannel = openChannel,
+            homeViewModel = homeViewModel
+        )
+
+        // One confirmation host covers the player controls and every song
+        // options sheet. Download requests carry the chosen song through the
+        // PlayerViewModel so a non-playing row works even when no mini player
+        // exists to host UI of its own.
+        pendingSongDownload?.let {
+            com.npnmusic.app.ui.downloads.SongDownloadSheet(
+                song = it,
+                onConfirm = playerViewModel::confirmPendingSongDownload,
+                onDismiss = playerViewModel::dismissPendingSongDownload
+            )
+        }
+
+        // Undo for "don't recommend", app-wide and last in the stack.
+        //
+        // One host for the whole app rather than one per screen: the action can
+        // be taken from the home grid, the subscriptions feed, search, the
+        // player's Up Next list and Shorts, and two of those are overlays
+        // drawn above the NavHost. A per-screen snackbar would be hidden behind
+        // the Shorts overlay exactly when it is needed most, and could show
+        // twice when a screen and an overlay are both alive.
+        NotInterestedUndoHost(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (musicPillVisible) 96.dp else 16.dp)
+        )
+
+        // Offer to report the crash from the previous run. Read once per
+        // composition of MusicApp (an activity recreation re-reads the file,
+        // but either answer has deleted it by then). Only after onboarding -
+        // a crash during first-run setup would otherwise interrupt it again.
+        if (onboardingCompleted) {
+            var showCrashPrompt by remember {
+                mutableStateOf(
+                    com.npnmusic.app.data.CrashReporter.shouldPromptForPendingCrash(context)
+                )
+            }
+            if (showCrashPrompt) {
+                CrashReportPrompt(
+                    onViewReport = {
+                        showCrashPrompt = false
+                        navController.navigate("report")
+                    },
+                    onDismiss = {
+                        showCrashPrompt = false
+                        com.npnmusic.app.data.CrashReporter.dismissPendingCrashPrompt(context)
+                    }
+                )
+            }
+        }
+
+        // NPN MUSIC branded splash: a short in-app handoff after the Android
+        // system splash, with no impact on the existing playback initialization.
+        var showNpnSplash by rememberSaveable { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            delay(900)
+            showNpnSplash = false
+        }
+        if (showNpnSplash && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .zIndex(50f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    androidx.compose.foundation.Image(
+                        painter = painterResource(com.npnmusic.app.R.drawable.ic_npn_music_logo),
+                        contentDescription = "NPN MUSIC",
+                        modifier = Modifier.size(112.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        "NPN MUSIC",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 3.sp
+                        ),
+                        color = Color.White
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "FEEL THE MUSIC",
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 4.sp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // The daily time limit's enforcement surface, last in the stack so it
+        // covers the NavHost, both player overlays and every prompt. Locking
+        // also stands playback down: a limiter that locks the screen while
+        // music keeps playing would be counting nothing and stopping nothing.
+        androidx.compose.runtime.LaunchedEffect(appTimeLocked) {
+            if (appTimeLocked) {
+                playerViewModel.pause()
+                videoPlayerViewModel.pause()
+                shortsPlayerViewModel.pause()
+            }
+        }
+        if (appTimeLocked && !isInPipMode) {
+            val limitPrefs = remember { com.npnmusic.app.data.ThemePreferences(context) }
+            val usedSeconds = remember(appTimeLocked) {
+                com.npnmusic.app.data.AppTimeLimit.usedSecondsToday(context)
+            }
+            val budgetMinutes = remember(appTimeLocked) {
+                com.npnmusic.app.data.AppTimeLimit.budgetMinutesForToday(
+                    com.npnmusic.app.data.AppTimeLimit.parseBudgets(
+                        limitPrefs.getTimeLimitBudgets()
+                    )
+                )
+            }
+            com.npnmusic.app.ui.applock.AppLockOverlay(
+                usedSecondsToday = usedSeconds,
+                budgetMinutes = budgetMinutes
+            )
+        }
+    }
+}
+
+/**
+ * Shows "Video hidden - Undo" whenever something is dismissed.
+ *
+ * Keyed on the action's id rather than the action itself so two identical
+ * dismissals in a row still re-show the snackbar instead of the second one
+ * silently doing nothing.
+ */
+@Composable
+private fun NotInterestedUndoHost(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val repository = remember(context) {
+        com.npnmusic.app.data.NotInterestedRepository(context)
+    }
+    // Undo also takes back the account-side dismissal when there was one, so it
+    // goes through the actions layer rather than straight to the local store.
+    //
+    // Built lazily: this host is composed for the whole life of the app, while
+    // a YouTubeRepository carries its own OkHttp pool and opens
+    // EncryptedSharedPreferences. Nobody should pay that at startup for a path
+    // that only runs when someone actually taps Undo.
+    val actions = remember(context) {
+        lazy {
+            com.npnmusic.app.data.NotInterestedActions(
+                repository,
+                com.npnmusic.app.data.YouTubeRepository(context)
+            )
+        }
+    }
+    // Deliberately not the LaunchedEffect's own scope: that is cancelled the
+    // moment another dismissal replaces this one, which would drop the undo
+    // request mid-flight exactly when the user is undoing in a hurry.
+    val undoScope = androidx.compose.runtime.rememberCoroutineScope()
+    val lastAction by repository.lastAction.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(lastAction?.id) {
+        val action = lastAction ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = action.message,
+            actionLabel = context.getString(R.string.undo),
+            withDismissAction = false,
+            duration = SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            actions.value.undo(action, undoScope)
+        } else {
+            // Timed out or was replaced. The hide stands; just stop offering
+            // an undo for something the user has moved on from.
+            repository.clearLastAction()
+        }
+    }
+
+    DismissibleSnackbarHost(hostState = snackbarHostState, modifier = modifier)
+}
+
+/**
+ * One-time offer to report the crash the app died with on its previous run.
+ *
+ * A dialog at the MusicApp root rather than a card inside Home: it must be
+ * answerable before any of the tab content, overlays or mini players settle,
+ * and both answers are one tap - "Report" opens the reporter route (which
+ * carries the crash file's contents), while "Not now" keeps it available from
+ * the manual reporter and suppresses only this prompt. Either way it never
+ * appears twice for the same crash.
+ */
+@Composable
+private fun CrashReportPrompt(
+    onViewReport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(32.dp),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.crash_dialog_title),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.crash_dialog_message),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        confirmButton = {
+            Button(onClick = onViewReport) {
+                Text(stringResource(R.string.crash_dialog_view_report))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.crash_dialog_not_now))
+            }
+        }
+    )
+}

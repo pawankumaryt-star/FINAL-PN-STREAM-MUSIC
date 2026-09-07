@@ -1,0 +1,101 @@
+package com.npnmusic.app.service
+
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import com.npnmusic.app.data.MusicQueueItem
+import com.npnmusic.app.data.SongSource
+
+/** Stable identity for one occurrence of a song in the playback queue. */
+internal const val EXTRA_QUEUE_ITEM_ID = "com.npnmusic.app.QUEUE_ITEM_ID"
+
+/** The identity of this exact queue occurrence, when NPN MUSIC created the item. */
+internal val MediaItem.queueItemId: String?
+    get() = mediaMetadata.extras?.getString(EXTRA_QUEUE_ITEM_ID)
+
+/** Preserve an identifiable album sequence; matching titles alone are not enough. */
+internal fun MediaItem.isAlbumSuccessorOf(previous: MediaItem): Boolean {
+    val before = previous.mediaMetadata
+    val after = mediaMetadata
+    val album = before.albumTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    val artist = (before.albumArtist ?: before.artist)?.toString()?.trim()
+        ?.takeIf { it.isNotEmpty() } ?: return false
+    val track = before.trackNumber?.takeIf { it > 0 } ?: return false
+    return album == after.albumTitle?.toString()?.trim() &&
+        artist == (after.albumArtist ?: after.artist)?.toString()?.trim() &&
+        (before.discNumber ?: 1) == (after.discNumber ?: 1) &&
+        after.trackNumber == track + 1
+}
+
+/**
+ * Whether two media items describe the same occurrence in the same queue.
+ *
+ * A media id is only a track identity. Playlists may contain that track more
+ * than once, and replacing a queue rebuilds every occurrence with a fresh id.
+ * Fall back to the media id only when neither item has NPN MUSIC's occurrence id,
+ * as happens for a pair supplied by an external controller. If only one has
+ * it, treating them as equal would let an external/rebuilt item impersonate a
+ * NPN MUSIC queue occurrence merely because it names the same track.
+ */
+internal fun MediaItem.isSameQueueItemAs(other: MediaItem): Boolean {
+    return isSameQueueOccurrence(
+        firstQueueId = queueItemId,
+        firstMediaId = mediaId,
+        secondQueueId = other.queueItemId,
+        secondMediaId = other.mediaId,
+    )
+}
+
+/** Pure identity rule kept separate so its duplicate-entry cases stay tested. */
+internal fun isSameQueueOccurrence(
+    firstQueueId: String?,
+    firstMediaId: String,
+    secondQueueId: String?,
+    secondMediaId: String,
+): Boolean {
+    return when {
+        firstQueueId != null || secondQueueId != null ->
+            firstQueueId != null && firstQueueId == secondQueueId
+        else -> firstMediaId == secondMediaId
+    }
+}
+
+/**
+ * Build the canonical Media3 item used by both the app and service-side
+ * playback resumption. Keeping this in one place prevents a restored queue
+ * from losing local URIs, occurrence IDs, or artwork metadata.
+ */
+internal fun MusicQueueItem.toPlaybackMediaItem(): MediaItem {
+    val extras = Bundle().apply {
+        putString(EXTRA_QUEUE_ITEM_ID, id)
+        putString(MusicService.EXTRA_SONG_SOURCE, song.source.name)
+    }
+    val metadata = MediaMetadata.Builder()
+        .setTitle(song.title)
+        .setArtist(song.artist)
+        .setAlbumTitle(song.album.takeIf { it.isNotBlank() })
+        .setTrackNumber(song.trackNumber)
+        .setDiscNumber(song.discNumber)
+        .setDurationMs(song.duration.takeIf { it > 0L })
+        .setArtworkUri(
+            if (song.source == SongSource.LOCAL) {
+                song.albumArtUri
+            } else {
+                (song.highResThumbnailUrl ?: song.thumbnailUrl)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let(android.net.Uri::parse)
+            }
+        )
+        .setExtras(extras)
+        .build()
+
+    val builder = MediaItem.Builder()
+        .setMediaId(song.id)
+        .setMediaMetadata(metadata)
+    if (song.source == SongSource.LOCAL && song.uri != null) {
+        builder.setUri(song.uri)
+    } else {
+        builder.setUri("https://placeholder.ivormusic/${song.id}")
+    }
+    return builder.build()
+}
