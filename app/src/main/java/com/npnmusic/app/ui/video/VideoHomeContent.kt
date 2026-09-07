@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotInterested
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -55,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,6 +85,8 @@ import com.npnmusic.app.ui.components.MusicVideoToggle
 import com.npnmusic.app.ui.components.MusicVideoToggleState
 import com.npnmusic.app.ui.components.rememberMusicVideoToggleState
 import com.npnmusic.app.ui.home.HomeViewModel
+import androidx.compose.foundation.BorderStroke
+import kotlinx.coroutines.delay
 
 /**
  * Video Home Screen Content for Video Mode.
@@ -424,46 +428,184 @@ internal fun VideoTopBarSection(
     modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode),
     showNotifications: Boolean = true
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "NPN",
-            color = primary,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-            modifier = Modifier.padding(end = 12.dp)
+    var typedCount by remember { mutableIntStateOf(0) }
+    var deleting by remember { mutableStateOf(false) }
+    val brand = "NPN MUSIC"
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!deleting) {
+                if (typedCount < brand.length) {
+                    typedCount++
+                    delay(105)
+                } else {
+                    delay(1100)
+                    deleting = true
+                }
+            } else {
+                if (typedCount > 0) {
+                    typedCount--
+                    delay(65)
+                } else {
+                    deleting = false
+                    delay(350)
+                }
+            }
+        }
+    }
+
+    val brandText = brand.take(typedCount)
+    val purpleGradient = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF7C3AED),
+            Color(0xFF9333EA),
+            Color(0xFFC026D3),
         )
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(30.dp),
+            color = Color.Transparent,
+            tonalElevation = 5.dp,
+            shadowElevation = 5.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(purpleGradient)
+                    .padding(horizontal = 16.dp, vertical = 15.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onProfileClick),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "NPN MUSIC",
+                                tint = Color.White,
+                                modifier = Modifier.size(25.dp)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = brandText,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.65).sp
+                                ),
+                                maxLines = 1,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 2.dp)
+                                    .width(2.dp)
+                                    .height(20.dp)
+                                    .background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(2.dp))
+                            )
+                        }
+                        Text(
+                            text = "Watch • Discover • Repeat",
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+
+                    if (showModeToggle) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.13f),
+                        ) {
+                            MusicVideoToggle(
+                                videoMode = videoMode,
+                                onVideoModeChange = onVideoModeToggle,
+                                state = modeToggleState
+                            )
+                        }
+                    }
+
+                    if (showNotifications) {
+                        IconButton(
+                            onClick = onNotificationsClick,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Notifications,
+                                contentDescription = "Notifications",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onSettingsClick,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "Settings",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
         Surface(
             modifier = Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(21.dp))
                 .clickable(onClick = onSearchClick),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 5.dp
+            shape = RoundedCornerShape(21.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 2.dp,
         ) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Search, contentDescription = "Search", tint = primary, modifier = Modifier.size(25.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(Modifier.width(12.dp))
                 Text(
                     "Search or paste link here",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1
                 )
-            }
-        }
-        if (showNotifications) {
-            IconButton(onClick = onNotificationsClick) {
-                Icon(Icons.Rounded.Notifications, contentDescription = "Notifications")
-            }
-        } else {
-            IconButton(onClick = onSettingsClick) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings")
             }
         }
     }

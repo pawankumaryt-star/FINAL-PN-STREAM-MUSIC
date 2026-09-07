@@ -1377,9 +1377,9 @@ fun MusicApp(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(com.npnmusic.app.R.drawable.ic_npn_music_logo),
+                        painter = painterResource(com.npnmusic.app.R.drawable.npn_logo),
                         contentDescription = "NPN MUSIC",
-                        modifier = Modifier.size(112.dp),
+                        modifier = Modifier.size(140.dp),
                         contentScale = ContentScale.Fit
                     )
                     Spacer(Modifier.height(20.dp))

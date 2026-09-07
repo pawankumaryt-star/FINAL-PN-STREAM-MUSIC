@@ -870,7 +870,7 @@ fun HomeScreen(
                         isDarkMode = isDarkMode,
                         videoMode = videoMode,
                         localOnly = localOnly,
-                        requestInitialFocus = !hasExpandedVideoPlayer,
+                        requestInitialFocus = true,
                         listState = searchScrollState
                     )
                     2 -> {

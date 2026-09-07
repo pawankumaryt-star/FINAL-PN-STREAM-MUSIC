@@ -2037,7 +2037,7 @@ private fun ExpressiveAboutDialog(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 androidx.compose.foundation.Image(
-                                    painter = painterResource(R.drawable.ic_npn_music_logo),
+                                    painter = painterResource(R.drawable.npn_logo),
                                     contentDescription = stringResource(R.string.app_name),
                                     modifier = Modifier.fillMaxSize(),
                                 )
