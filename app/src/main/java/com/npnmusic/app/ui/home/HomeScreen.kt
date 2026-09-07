@@ -1621,7 +1621,7 @@ fun TopBarSection(
                             .background(Color.White.copy(alpha = 0.12f), CircleShape)
                     ) {
                         Icon(
-                            Icons.Rounded.Settings,
+                            Icons.Filled.Settings,
                             contentDescription = "Settings",
                             tint = Color.White
                         )
