@@ -20,7 +20,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material3.Button
@@ -154,7 +153,6 @@ fun ProfileScreen(
         ProfileOption(Icons.Rounded.QueueMusic, "Your playlists", "Keep your favorite music organized")
         ProfileOption(Icons.Rounded.Favorite, "Liked music", "Songs you marked as favorites")
         ProfileOption(Icons.Rounded.Equalizer, "Listening insights", "See your playback and listening trends")
-        ProfileOption(Icons.Rounded.Settings, "Profile preferences", "Personalize your NPN MUSIC experience")
     }
 }
 

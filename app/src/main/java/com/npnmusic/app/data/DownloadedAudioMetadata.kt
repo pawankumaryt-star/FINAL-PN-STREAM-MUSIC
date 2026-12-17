@@ -7,12 +7,13 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Writes portable metadata into a completed M4A before it is published.
+ * Writes portable metadata into a completed download before it is published.
  *
  * NPN MUSIC's private downloads JSON is an index, not a substitute for file tags:
  * files in public storage must retain their identity when opened in another
  * player or after NPN MUSIC is uninstalled. Artwork and lyrics therefore live in
- * the M4A itself as well as in the optional companion files NPN MUSIC keeps for
+ * the audio file itself - MP3 for a music download, M4A for the untouched
+ * fallback - as well as in the optional companion files NPN MUSIC keeps for
  * fast offline display.
  */
 internal object DownloadedAudioMetadata {
@@ -31,8 +32,17 @@ internal object DownloadedAudioMetadata {
         tempDirectory: File,
         song: Song,
         artworkFile: File?,
-        lyrics: String?
-    ): Result<File> = createMetadataCopy(sourceAudio, tempDirectory) { taggedCopy ->
+        lyrics: String?,
+        // jaudiotagger picks its reader from the file name, not from the bytes,
+        // so a tagged copy has to be named after the container it actually
+        // holds: a music download is MP3 now, and an MP3 called `.m4a` reads
+        // as "no reader for this format" and drops every tag.
+        containerExtension: String = ".m4a"
+    ): Result<File> = createMetadataCopy(
+        sourceAudio = sourceAudio,
+        tempDirectory = tempDirectory,
+        containerExtension = containerExtension
+    ) { taggedCopy ->
         write(
             audioFile = taggedCopy,
             song = song,
@@ -81,11 +91,12 @@ internal object DownloadedAudioMetadata {
 internal fun createMetadataCopy(
     sourceAudio: File,
     tempDirectory: File,
+    containerExtension: String = ".m4a",
     writer: (File) -> Unit
 ): Result<File> {
     var taggedCopy: File? = null
     return runCatching {
-        File.createTempFile("NPN MUSIC_tagged_", ".m4a", tempDirectory).also { copy ->
+        File.createTempFile("NPN MUSIC_tagged_", containerExtension, tempDirectory).also { copy ->
             taggedCopy = copy
             sourceAudio.copyTo(copy, overwrite = true)
             writer(copy)

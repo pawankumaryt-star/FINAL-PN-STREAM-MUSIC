@@ -41,8 +41,8 @@ import kotlinx.coroutines.launch
  * screen hits constantly through "Featured channels" and collaborations.
  *
  * **Tabs are cached per tab and never refetched on a switch.** Flipping between
- * Videos and Shorts is free after the first visit, which is what makes the tab
- * row feel like part of one page instead of six separate screens.
+ * Videos and Playlists is free after the first visit, which is what makes the
+ * tab row feel like part of one page instead of six separate screens.
  */
 class ChannelViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -183,11 +183,27 @@ class ChannelViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             _header.value = page.header
-            _tabs.value = page.tabs
-            _selectedTab.value = page.selectedTab
-            _pages.value = mapOf(page.selectedTab to page.selectedContent)
+            // Shorts are not part of the app, so a channel never offers that
+            // tab. Filtered here rather than in the parser, which stays honest
+            // about what the response actually contained.
+            val tabs = page.tabs.filter { it.kind != ChannelTabKind.SHORTS }
+            _tabs.value = tabs
+            // The response's own selection is normally Home and survives the
+            // filter. If YouTube ever marks the filtered tab as selected its
+            // content is dropped with it, and the fallback below fetches the
+            // tab that is actually shown instead of leaving a blank page.
+            val selected = page.selectedTab.takeIf { kind -> tabs.any { it.kind == kind } }
+                ?: tabs.firstOrNull()?.kind
+                ?: ChannelTabKind.HOME
+            _selectedTab.value = selected
+            _pages.value = if (selected == page.selectedTab) {
+                mapOf(selected to page.selectedContent)
+            } else {
+                emptyMap()
+            }
             _isLoadingPage.value = false
             refreshRemoteSubscription(channelId)
+            if (selected != page.selectedTab) selectTab(selected)
         }
     }
 

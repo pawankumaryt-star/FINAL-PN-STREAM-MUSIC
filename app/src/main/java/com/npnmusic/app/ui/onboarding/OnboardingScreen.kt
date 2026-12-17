@@ -51,7 +51,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudSync
@@ -63,7 +62,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.ToggleOn
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
@@ -137,8 +135,6 @@ fun OnboardingScreen(
     onVideoModeToggle: (Boolean) -> Unit,
     homeModeToggleEnabled: Boolean = true,
     onHomeModeToggleEnabledChange: (Boolean) -> Unit = {},
-    shortsEnabled: Boolean = false,
-    onShortsEnabledToggle: (Boolean) -> Unit = {},
     spotlightHome: Boolean = false,
     onSpotlightHomeChange: (Boolean) -> Unit = {},
     playerStyle: PlayerStyle,
@@ -281,8 +277,6 @@ fun OnboardingScreen(
                         )
                         3 -> VideoModePage(
                             videoMode = videoMode,
-                            shortsEnabled = shortsEnabled,
-                            onShortsEnabledToggle = onShortsEnabledToggle,
                             onVideoModeToggle = onVideoModeToggle,
                             homeModeToggleEnabled = homeModeToggleEnabled,
                             onHomeModeToggleEnabledChange = onHomeModeToggleEnabledChange
@@ -584,9 +578,7 @@ private fun VideoModePage(
     videoMode: Boolean,
     onVideoModeToggle: (Boolean) -> Unit,
     homeModeToggleEnabled: Boolean,
-    onHomeModeToggleEnabledChange: (Boolean) -> Unit,
-    shortsEnabled: Boolean,
-    onShortsEnabledToggle: (Boolean) -> Unit
+    onHomeModeToggleEnabledChange: (Boolean) -> Unit
 ) {
     OnboardingPageScaffold(
         icon = Icons.Rounded.Videocam,
@@ -610,49 +602,7 @@ private fun VideoModePage(
             onCheckedChange = onHomeModeToggleEnabledChange
         )
 
-        SettingSwitchRow(
-            icon = Icons.Rounded.Bolt,
-            title = stringResource(R.string.sp_shorts),
-            subtitle = stringResource(R.string.ob_shorts_sub),
-            checked = shortsEnabled,
-            onCheckedChange = onShortsEnabledToggle
-        )
-
-        ShortsWarningCard()
-
         HintText(stringResource(R.string.ob_off_hint))
-    }
-}
-
-/**
- * Deliberate friction before enabling the Shorts swipe player: endless
- * short-form feeds are engineered to be compulsive, so NPN MUSIC ships it off and
- * warns before the user opts in.
- */
-@Composable
-private fun ShortsWarningCard() {
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = stringResource(R.string.ob_shorts_warning),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-        }
     }
 }
 

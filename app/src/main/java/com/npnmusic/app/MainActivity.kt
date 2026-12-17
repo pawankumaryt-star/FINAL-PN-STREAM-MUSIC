@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -183,8 +184,6 @@ class MainActivity : ComponentActivity() {
             val liveDownloadUpdates by themeViewModel.liveDownloadUpdates.collectAsState()
             val livePlaybackUpdates by themeViewModel.livePlaybackUpdates.collectAsState()
             val timedCommentsEnabled by themeViewModel.timedCommentsEnabled.collectAsState()
-            val shortsEnabled by themeViewModel.shortsEnabled.collectAsState()
-            val shortsHiddenActions by themeViewModel.shortsHiddenActions.collectAsState()
             val videoQualityWifi by themeViewModel.videoQualityWifi.collectAsState()
             val videoQualityMobile by themeViewModel.videoQualityMobile.collectAsState()
             val preferHdr by themeViewModel.preferHdr.collectAsState()
@@ -313,10 +312,6 @@ class MainActivity : ComponentActivity() {
                         onLivePlaybackUpdatesToggle = { themeViewModel.setLivePlaybackUpdates(it) },
                         timedCommentsEnabled = timedCommentsEnabled,
                         onTimedCommentsToggle = { themeViewModel.setTimedCommentsEnabled(it) },
-                        shortsEnabled = shortsEnabled,
-                        onShortsEnabledToggle = { themeViewModel.setShortsEnabled(it) },
-                        shortsHiddenActions = shortsHiddenActions,
-                        onShortsHiddenActionsChange = { themeViewModel.setShortsHiddenActions(it) },
                         videoQualityWifi = videoQualityWifi,
                         onVideoQualityWifiChange = { themeViewModel.setVideoQualityWifi(it) },
                         videoQualityMobile = videoQualityMobile,
@@ -588,10 +583,6 @@ fun MusicApp(
     onLivePlaybackUpdatesToggle: (Boolean) -> Unit,
     timedCommentsEnabled: Boolean,
     onTimedCommentsToggle: (Boolean) -> Unit,
-    shortsEnabled: Boolean,
-    onShortsEnabledToggle: (Boolean) -> Unit,
-    shortsHiddenActions: Set<String>,
-    onShortsHiddenActionsChange: (Set<String>) -> Unit,
     videoQualityWifi: String,
     onVideoQualityWifiChange: (String) -> Unit,
     videoQualityMobile: String,
@@ -655,7 +646,6 @@ fun MusicApp(
     val homeViewModel: HomeViewModel = viewModel()
 
     val videoPlayerViewModel: com.npnmusic.app.ui.video.VideoPlayerViewModel = viewModel()
-    val shortsPlayerViewModel: com.npnmusic.app.ui.shorts.ShortsPlayerViewModel = viewModel()
 
     // Changing content modes is a clean hand-off: no player from the previous
     // mode should remain visible or continue playing after the switch. Route
@@ -666,18 +656,7 @@ fun MusicApp(
         if (nextVideoMode != videoMode) {
             playerViewModel.clearPlayer()
             videoPlayerViewModel.closePlayer()
-            shortsPlayerViewModel.close()
             onVideoModeToggle(nextVideoMode)
-        }
-    }
-
-    // A live broadcast that turned up in the Shorts feed. The Shorts player
-    // cannot present one honestly (no chat, and a seek bar for a duration that
-    // does not exist), so it closes itself and the stream reopens here, where
-    // the vertical live layout lives.
-    androidx.compose.runtime.LaunchedEffect(shortsPlayerViewModel) {
-        shortsPlayerViewModel.liveHandoff.collect { liveVideo ->
-            videoPlayerViewModel.playVideo(liveVideo)
         }
     }
 
@@ -690,9 +669,7 @@ fun MusicApp(
      * the NavHost, so an expanded video player would simply cover it. Dropping
      * the video to its mini bar is also the behaviour worth having on its own
      * merits: the video keeps playing while its creator's page is read, which
-     * is exactly what someone tapping a channel name mid-video wants. Shorts
-     * close outright, because that overlay is full-bleed with no minimised form
-     * to fall back to.
+     * is exactly what someone tapping a channel name mid-video wants.
      *
      * `launchSingleTop` is deliberately absent: opening channel B from channel
      * A's "Featured channels" shelf has to push a second entry, or back from B
@@ -701,51 +678,25 @@ fun MusicApp(
     val openChannel: (String) -> Unit = openChannel@{ channelId ->
         if (channelId.isBlank()) return@openChannel
         videoPlayerViewModel.setExpanded(false)
-        shortsPlayerViewModel.close()
         navController.navigate("channel/${android.net.Uri.encode(channelId)}")
     }
 
-    // One launch contract for every Shorts surface. The preference controls
-    // the Home shelf and the destination, not whether a Short exists elsewhere:
-    // channel pages keep their Shorts, but open them in the ordinary watch page
-    // when the endless swipe player is disabled.
-    val openShorts: (List<com.npnmusic.app.data.ShortsItem>, Int) -> Unit =
-        openShorts@{ shorts, index ->
-            if (shorts.isEmpty()) return@openShorts
-            val selectedShort = shorts.getOrNull(index.coerceIn(0, shorts.lastIndex))
-                ?: return@openShorts
-            // Shorts always use the dedicated vertical feed. The setting only
-            // controls the Home shelf; it must never silently turn a Short into
-            // a normal video player.
-            videoPlayerViewModel.exoPlayer?.pause()
-            shortsPlayerViewModel.open(shorts, index)
-        }
-
-    // Music, video and Shorts are mutually exclusive: whichever pipeline
-    // starts playing pauses the other two. System audio focus alone is not
+    // Music and video are mutually exclusive: whichever pipeline starts
+    // playing pauses the other. System audio focus alone is not
     // reliable between players inside the same app, so this is enforced
     // explicitly. Each effect only fires on a transition to playing, so
     // pausing one player never re-triggers the others.
     val isMusicPlaying by playerViewModel.isPlaying.collectAsState()
     val isVideoPlaying by videoPlayerViewModel.isPlaying.collectAsState()
-    val isShortsPlaying by shortsPlayerViewModel.isPlaying.collectAsState()
     val pendingSongDownload by playerViewModel.pendingSongDownload.collectAsState()
     androidx.compose.runtime.LaunchedEffect(isMusicPlaying) {
         if (isMusicPlaying) {
             videoPlayerViewModel.pause()
-            shortsPlayerViewModel.pause()
         }
     }
     androidx.compose.runtime.LaunchedEffect(isVideoPlaying) {
         if (isVideoPlaying) {
             playerViewModel.pause()
-            shortsPlayerViewModel.pause()
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(isShortsPlaying) {
-        if (isShortsPlaying) {
-            playerViewModel.pause()
-            videoPlayerViewModel.pause()
         }
     }
 
@@ -882,8 +833,6 @@ fun MusicApp(
                     onVideoModeToggle = switchPlaybackMode,
                     homeModeToggleEnabled = homeModeToggleEnabled,
                     onHomeModeToggleEnabledChange = onHomeModeToggleEnabledChange,
-                    shortsEnabled = shortsEnabled,
-                    onShortsEnabledToggle = onShortsEnabledToggle,
                     spotlightHome = spotlightHome,
                     onSpotlightHomeChange = onSpotlightHomeToggle,
                     playerStyle = playerStyle,
@@ -911,11 +860,9 @@ fun MusicApp(
                     viewModel = homeViewModel,
                     isDarkMode = isDarkMode,
                     onThemeToggle = onThemeToggle,
-                    onNavigateToSettings = { navController.navigate("settings") },
                     onNavigateToDownloads = { navController.navigate("downloads") },
                     onNavigateToStats = { navController.navigate("stats") },
                     onNavigateToSubscriptions = { navController.navigate("subscriptions") },
-                    onNavigateToUpdate = { navController.navigate("update") },
                     onNavigateToVideoPlayer = { video ->
                         videoPlayerViewModel.playVideo(video)
                     },
@@ -931,16 +878,13 @@ fun MusicApp(
                     onEnqueueVideo = { video, playNext ->
                         videoPlayerViewModel.enqueueVideo(video, playNext)
                     },
-                    onOpenShorts = openShorts,
                     onOpenChannel = openChannel,
-                    shortsEnabled = shortsEnabled,
                     loadLocalSongs = loadLocalSongs,
                     excludedFolders = excludedFolders,
                     ambientBackground = ambientBackground,
                     playerArtworkColors = playerArtworkColors,
                     videoMode = videoMode,
                     onVideoModeToggle = switchPlaybackMode,
-                    showModeToggle = homeModeToggleEnabled,
                     videoHomeConfiguration = videoHomeConfiguration,
                     floatingToolbarState = floatingToolbarState,
                     playerStyle = playerStyle,
@@ -951,132 +895,6 @@ fun MusicApp(
                     hasExpandedVideoPlayer = overlayVideo != null && isVideoOverlayExpanded,
                     spotlightHome = spotlightHome,
                     nonExpressiveNavigationBar = nonExpressiveNavigationBar
-                )
-            }
-            composable(
-                route = "settings",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                com.npnmusic.app.ui.settings.SettingsScreen(
-                    currentThemeMode = currentThemeMode,
-                    onThemeModeChange = onThemeModeChange,
-                    amoledTheme = amoledTheme,
-                    onAmoledThemeToggle = onAmoledThemeToggle,
-                    colorPalette = colorPalette,
-                    onNavigateToColorPalette = { navController.navigate("color_palette") },
-                    onNavigateToSubscriptions = { navController.navigate("subscriptions") },
-                    onNavigateToNotInterested = { navController.navigate("not_interested") },
-                    onNavigateToBackup = { navController.navigate("backup") },
-                    onNavigateToReportBug = { navController.navigate("report") },
-                    onNavigateToTimeLimit = { navController.navigate("app_time_limit") },
-                    loadLocalSongs = loadLocalSongs,
-                    onLoadLocalSongsToggle = onLoadLocalSongsToggle,
-                    ambientBackground = ambientBackground,
-                    onAmbientBackgroundToggle = onAmbientBackgroundToggle,
-                    playerArtworkColors = playerArtworkColors,
-                    onPlayerArtworkColorsToggle = onPlayerArtworkColorsToggle,
-                    videoMode = videoMode,
-                    onVideoModeToggle = switchPlaybackMode,
-                    homeModeToggleEnabled = homeModeToggleEnabled,
-                    onHomeModeToggleChange = onHomeModeToggleEnabledChange,
-                    videoHomeConfiguration = videoHomeConfiguration,
-                    onVideoRecommendationsEnabledChange =
-                        onVideoRecommendationsEnabledChange,
-                    onVideoHomeDestinationVisibleChange =
-                        onVideoHomeDestinationVisibleChange,
-                    onMoveVideoHomeDestination = onMoveVideoHomeDestination,
-                    spotlightHome = spotlightHome,
-                    onSpotlightHomeToggle = onSpotlightHomeToggle,
-                    nonExpressiveNavigationBar = nonExpressiveNavigationBar,
-                    onNonExpressiveNavigationBarToggle =
-                        onNonExpressiveNavigationBarToggle,
-                    playerStyle = playerStyle,
-                    onPlayerStyleChange = onPlayerStyleChange,
-                    saveVideoHistory = saveVideoHistory,
-                    onSaveVideoHistoryToggle = onSaveVideoHistoryToggle,
-                    saveMusicHistory = saveMusicHistory,
-                    onSaveMusicHistoryToggle = onSaveMusicHistoryToggle,
-                    liveDownloadUpdates = liveDownloadUpdates,
-                    onLiveDownloadUpdatesToggle = onLiveDownloadUpdatesToggle,
-                    livePlaybackUpdates = livePlaybackUpdates,
-                    onLivePlaybackUpdatesToggle = onLivePlaybackUpdatesToggle,
-                    timedCommentsEnabled = timedCommentsEnabled,
-                    onTimedCommentsToggle = onTimedCommentsToggle,
-                    shortsEnabled = shortsEnabled,
-                    onShortsEnabledToggle = onShortsEnabledToggle,
-                    shortsHiddenActions = shortsHiddenActions,
-                    onShortsHiddenActionsChange = onShortsHiddenActionsChange,
-                    videoQualityWifi = videoQualityWifi,
-                    onVideoQualityWifiChange = onVideoQualityWifiChange,
-                    videoQualityMobile = videoQualityMobile,
-                    onVideoQualityMobileChange = onVideoQualityMobileChange,
-                    preferHdr = preferHdr,
-                    onPreferHdrToggle = onPreferHdrToggle,
-                    musicQualityWifi = musicQualityWifi,
-                    onMusicQualityWifiChange = onMusicQualityWifiChange,
-                    musicQualityMobile = musicQualityMobile,
-                    onMusicQualityMobileChange = onMusicQualityMobileChange,
-                    subscriptionSource = subscriptionSource,
-                    onSubscriptionSourceChange = onSubscriptionSourceChange,
-                    subscribeTarget = subscribeTarget,
-                    onSubscribeTargetChange = onSubscribeTargetChange,
-                    fastSubscriptionFeed = fastSubscriptionFeed,
-                    onFastSubscriptionFeedToggle = onFastSubscriptionFeedToggle,
-                    excludedFolders = excludedFolders,
-                    onAddExcludedFolder = onAddExcludedFolder,
-                    onRemoveExcludedFolder = onRemoveExcludedFolder,
-                    homeViewModel = homeViewModel,
-                    onLogoutClick = { 
-                        homeViewModel.logout()
-                    },
-                    onBackClick = { navController.popBackStack() },
-                    cacheEnabled = cacheEnabled,
-                    onCacheEnabledToggle = onCacheEnabledToggle,
-                    maxCacheSizeMb = maxCacheSizeMb,
-                    onMaxCacheSizeMbChange = onMaxCacheSizeMbChange,
-                    currentCacheSize = currentCacheSize,
-                    onClearCacheClick = onClearCacheClick,
-                    autoLoadQueue = autoLoadQueue,
-                    onAutoLoadQueueToggle = onAutoLoadQueueToggle,
-                    crossfadeEnabled = crossfadeEnabled,
-                    onCrossfadeEnabledToggle = onCrossfadeEnabledToggle,
-                    crossfadeAuto = crossfadeAuto,
-                    onCrossfadeAutoChange = onCrossfadeAutoChange,
-                    crossfadeDurationMs = crossfadeDurationMs,
-                    onCrossfadeDurationChange = onCrossfadeDurationChange,
-                    normalizeVolume = normalizeVolume,
-                    onNormalizeVolumeToggle = onNormalizeVolumeToggle,
-                    rememberVideoBrightness = rememberVideoBrightness,
-                    onRememberVideoBrightnessToggle = onRememberVideoBrightnessToggle,
-                    hapticsLevel = hapticsLevel,
-                    onHapticsLevelChange = onHapticsLevelChange,
-                    uploadNotificationsEnabled = uploadNotificationsEnabled,
-                    onUploadNotificationsToggle = onUploadNotificationsToggle,
-                    oemFixEnabled = oemFixEnabled,
-                    onOemFixEnabledToggle = onOemFixEnabledToggle,
-                    manualScanEnabled = manualScanEnabled,
-                    onManualScanEnabledToggle = onManualScanEnabledToggle,
-                    privateDownloadsEnabled = privateDownloadsEnabled,
-                    onPrivateDownloadsEnabledToggle = onPrivateDownloadsEnabledToggle,
-                    onNavigateToUpdate = { navController.navigate("update") },
-                    localOnlyMode = localOnlyMode,
-                    onLocalOnlyModeToggle = onLocalOnlyModeToggle,
-                    uiScale = uiScale,
-                    onUiScaleChange = onUiScaleChange,
-                    sponsorBlockEnabled = sponsorBlockEnabled,
-                    onSponsorBlockEnabledToggle = onSponsorBlockEnabledToggle,
-                    sponsorBlockActions = sponsorBlockActions,
-                    onSponsorBlockActionChange = onSponsorBlockActionChange,
-                    onResetSponsorBlockActions = onResetSponsorBlockActions,
-                    sponsorBlockShowOnSeekBar = sponsorBlockShowOnSeekBar,
-                    onSponsorBlockShowOnSeekBarToggle = onSponsorBlockShowOnSeekBarToggle,
-                    sponsorBlockNotice = sponsorBlockNotice,
-                    onSponsorBlockNoticeToggle = onSponsorBlockNoticeToggle,
-                    sponsorBlockMinDurationMs = sponsorBlockMinDurationMs,
-                    onSponsorBlockMinDurationChange = onSponsorBlockMinDurationChange
                 )
             }
             composable(
@@ -1107,17 +925,6 @@ fun MusicApp(
                     // ask from here has to go back for it rather than opening a
                     // second WebView on top of a settings sub-screen.
                     onLoginClick = { navController.popBackStack("home", inclusive = false) }
-                )
-            }
-            composable(
-                route = "backup",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                com.npnmusic.app.ui.settings.BackupScreen(
-                    onBack = { navController.popBackStack() }
                 )
             }
             composable(
@@ -1155,7 +962,6 @@ fun MusicApp(
                     onBack = { navController.popBackStack() },
                     onPlayVideo = { video -> videoPlayerViewModel.playVideo(video) },
                     onPlayQueue = { queue -> videoPlayerViewModel.playQueue(queue) },
-                    onOpenShorts = openShorts,
                     // A channel opened from inside a channel is a new entry, so
                     // back walks the trail of creators the user actually followed.
                     onOpenChannel = openChannel,
@@ -1250,22 +1056,6 @@ fun MusicApp(
                 )
             }
             composable(
-                route = "update",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                // Local Only is handled inside the screen rather than by
-                // replacing it. The installed version, build, ABI and Android
-                // version are on the device already, and the full-screen notice
-                // hid all of it behind a page with no visible way back.
-                com.npnmusic.app.ui.settings.UpdateScreen(
-                    onBack = { navController.popBackStack() },
-                    localOnlyMode = localOnlyMode
-                )
-            }
-            composable(
                 route = "report",
                 enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
                 exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
@@ -1297,17 +1087,6 @@ fun MusicApp(
             hostChromeFollowOffsetPx = videoMiniFollowOffsetPx
         )
 
-        // Shorts sit above everything, including the video player overlay. The
-        // host remains available because the setting hides only Home's shelf;
-        // the shared launch contract above decides between this swipe player
-        // and the ordinary video player for every other surface.
-        com.npnmusic.app.ui.shorts.ShortsPlayerOverlay(
-            viewModel = shortsPlayerViewModel,
-            hiddenActions = shortsHiddenActions,
-            onOpenChannel = openChannel,
-            homeViewModel = homeViewModel
-        )
-
         // One confirmation host covers the player controls and every song
         // options sheet. Download requests carry the chosen song through the
         // PlayerViewModel so a non-playing row works even when no mini player
@@ -1323,11 +1102,11 @@ fun MusicApp(
         // Undo for "don't recommend", app-wide and last in the stack.
         //
         // One host for the whole app rather than one per screen: the action can
-        // be taken from the home grid, the subscriptions feed, search, the
-        // player's Up Next list and Shorts, and two of those are overlays
-        // drawn above the NavHost. A per-screen snackbar would be hidden behind
-        // the Shorts overlay exactly when it is needed most, and could show
-        // twice when a screen and an overlay are both alive.
+        // be taken from the home grid, the subscriptions feed, search and the
+        // player's Up Next list, and the player is an overlay drawn above the
+        // NavHost. A per-screen snackbar would be hidden behind that overlay
+        // exactly when it is needed most, and could show twice when a screen
+        // and an overlay are both alive.
         NotInterestedUndoHost(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1376,7 +1155,10 @@ fun MusicApp(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(com.npnmusic.app.R.drawable.ic_npn_music_logo),
+                        // The launcher's own foreground mark. The old name
+                        // here (`ic_npn_music_logo`) never existed in res/, so
+                        // the splash could not have drawn anything.
+                        painter = painterResource(com.npnmusic.app.R.drawable.ic_launcher_foreground),
                         contentDescription = "NPN MUSIC",
                         modifier = Modifier.size(112.dp),
                         contentScale = ContentScale.Fit
@@ -1408,7 +1190,6 @@ fun MusicApp(
             if (appTimeLocked) {
                 playerViewModel.pause()
                 videoPlayerViewModel.pause()
-                shortsPlayerViewModel.pause()
             }
         }
         if (appTimeLocked && !isInPipMode) {

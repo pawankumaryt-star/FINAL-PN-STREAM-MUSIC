@@ -56,14 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Shared building blocks for the settings hub and its detail pages.
+ * Shared settings-style building blocks - the rows, cards, sections and
+ * dividers other screens build their own preference lists from.
  *
- * These replace the dozen near-identical `Expressive*ToggleItem` composables the
- * settings screen used to carry, which differed from each other only by icon,
- * title and subtitle. Colors are resolved from the theme here instead of being
- * threaded in as parameters, because every call site passed the same three
- * roles - only the destructive rows ever wanted something else, and those say so
- * with [SettingsRowDefaults.destructiveTint].
+ * Colors are resolved from the theme here instead of being threaded in as
+ * parameters, because every call site wants the same three roles.
  */
 
 object SettingsRowDefaults {

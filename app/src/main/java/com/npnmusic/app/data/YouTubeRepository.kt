@@ -827,9 +827,10 @@ class YouTubeRepository(private val context: Context) {
      * Resolve an AAC/M4A audio-only stream for a file download.
      *
      * Playback may consume Opus/WebM or a muxed video fallback because Media3
-     * only needs a playable track. Downloads are published as `.m4a` and then
-     * tagged, so accepting either fallback would put bytes from the wrong
-     * container behind an M4A filename and make metadata writing unreliable.
+     * only needs a playable track. A download is decoded from this file and
+     * re-encoded as MP3 (`data/Mp3Encoder.kt`), and a tag writer reads it
+     * before that, so accepting either fallback would put bytes from the wrong
+     * container behind an M4A name and break both steps.
      */
     suspend fun getDownloadAudioStreamUrl(videoId: String): Result<String> =
         withContext(Dispatchers.IO) {

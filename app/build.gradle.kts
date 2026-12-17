@@ -222,6 +222,10 @@ dependencies {
     // Local files may carry lyrics in ID3, Vorbis/FLAC, MP4 and other tag
     // formats. Keep that container-specific parsing out of the player.
     implementation(libs.jaudiotagger)
+    // The pure-Java LAME port, for the MP3 encoder Android does not have.
+    // MediaCodec decodes MP3 and cannot encode it, so a music download is
+    // transcoded from its AAC source rather than simply relabelled.
+    implementation(libs.jump3r)
 
     testImplementation(libs.junit)
     // A real org.json on the unit-test classpath, shadowing the Android stub.
