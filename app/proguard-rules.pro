@@ -49,6 +49,12 @@
 -dontwarn javax.imageio.**
 -dontwarn javax.swing.**
 
+# jump3r is the pure-Java LAME port. Its desktop facade and CLI decoder are
+# built on javax.sound.sampled, which Android does not have; NPN MUSIC drives
+# the LAME engine underneath them directly (data/Mp3Encoder.kt). Those classes
+# stay unreachable, so R8 only needs to be told the package will not resolve.
+-dontwarn javax.sound.sampled.**
+
 # WorkManager opens its Room-backed database reflectively from the
 # androidx.startup initializer (WorkManagerInitializer -> Class.forName ->
 # getDeclaredConstructor). R8 full mode strips the generated *_Impl

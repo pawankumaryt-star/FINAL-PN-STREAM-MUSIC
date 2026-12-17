@@ -24,7 +24,11 @@ enum class DownloadMediaType(
     val mimeType: String,
     val extension: String
 ) {
-    MUSIC("Music", "audio/mp4", "m4a"),
+    // Music is transcoded to MP3 before it is published (see Mp3Encoder), so
+    // the row has to declare what the bytes actually are. MediaStore takes the
+    // MIME type from here, and Files, the scanner and every other player trust
+    // it over the file name.
+    MUSIC("Music", "audio/mpeg", "mp3"),
     VIDEO("Video", "video/mp4", "mp4");
 
     val relativePath: String
@@ -76,11 +80,17 @@ class DownloadStorage(private val context: Context) {
 
     /**
      * Turn a title/artist into something safe and readable on disk. These names
-     * are user-facing now, so "Blinding Lights - The Weeknd.m4a" beats the old
-     * "<videoId>.m4a".
+     * are user-facing now, so "Blinding Lights - The Weeknd.mp3" beats the old
+     * "<videoId>.m4a". [extension] exists for the one case where a music
+     * download is not published as MP3 - see [createPending].
      */
-    fun buildFileName(title: String, artist: String, type: DownloadMediaType): String {
-        return "${safeBaseName(title, artist)}.${type.extension}"
+    fun buildFileName(
+        title: String,
+        artist: String,
+        type: DownloadMediaType,
+        extension: String = type.extension
+    ): String {
+        return "${safeBaseName(title, artist)}.$extension"
     }
 
     /** A cover or LRC that intentionally shares the audio file's stem. */
@@ -105,12 +115,16 @@ class DownloadStorage(private val context: Context) {
     fun createPending(
         displayName: String,
         type: DownloadMediaType,
-        privateStorage: Boolean = false
+        privateStorage: Boolean = false,
+        // Overridden only by a music download whose MP3 transcode could not
+        // run: it still belongs in Music as a music download, but the entry
+        // has to declare the container the bytes really are.
+        mimeType: String = type.mimeType
     ): Uri? {
         return if (privateStorage) {
             createPrivatePending(displayName, type)
         } else {
-            createMediaStorePending(displayName, type.mimeType, type.relativePath)
+            createMediaStorePending(displayName, mimeType, type.relativePath)
         }
     }
 
@@ -132,7 +146,8 @@ class DownloadStorage(private val context: Context) {
 
     /**
      * Album artwork never belongs in shared storage. The cover is embedded in
-     * the M4A for other players; this copy only exists for NPN MUSIC's offline UI.
+     * the downloaded audio file for other players; this copy only exists for
+     * NPN MUSIC's offline UI.
      * Publishing it as image/jpeg was what made every cover appear in Gallery.
      */
     fun createPrivateMusicArtwork(id: String): Uri? =

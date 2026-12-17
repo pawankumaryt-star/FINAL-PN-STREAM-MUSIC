@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,7 +73,6 @@ import com.npnmusic.app.data.ChannelSortOption
 import com.npnmusic.app.data.ChannelTab
 import com.npnmusic.app.data.ChannelTabKind
 import com.npnmusic.app.data.ChannelTabPage
-import com.npnmusic.app.data.ShortsItem
 import com.npnmusic.app.data.SubscribedChannel
 import com.npnmusic.app.data.VideoItem
 import com.npnmusic.app.data.VideoPlaylist
@@ -104,7 +102,6 @@ internal fun LazyGridScope.channelTabContent(
     isAboutLoading: Boolean,
     onPlayVideo: (VideoItem) -> Unit,
     onVideoLongPress: (VideoItem) -> Unit,
-    onOpenShorts: (List<ShortsItem>, Int) -> Unit,
     onOpenPlaylist: (VideoPlaylist) -> Unit,
     onOpenChannel: (String) -> Unit,
     onSelectSort: (ChannelSortOption) -> Unit
@@ -158,7 +155,6 @@ internal fun LazyGridScope.channelTabContent(
                 shelf = shelf,
                 onPlayVideo = onPlayVideo,
                 onVideoLongPress = onVideoLongPress,
-                onOpenShorts = onOpenShorts,
                 onOpenPlaylist = onOpenPlaylist,
                 onOpenChannel = onOpenChannel
             )
@@ -172,14 +168,6 @@ internal fun LazyGridScope.channelTabContent(
             onLongClick = { onVideoLongPress(video) },
             onOpenChannel = onOpenChannel
         )
-    }
-
-    spanItemsIndexed(
-        items = page.shorts,
-        span = SHORT_SPAN,
-        key = { _, short -> "short_${short.videoId}" }
-    ) { index, short ->
-        ShortCard(short = short, onClick = { onOpenShorts(page.shorts, index) })
     }
 
     spanItems(
@@ -198,12 +186,12 @@ internal fun LazyGridScope.channelTabContent(
 /**
  * A list of items at a fixed span, or full width when [span] is null.
  *
- * These two helpers exist because `LazyGridScope` carries a `count`-based
- * `items` **member**, and a member shadows the list-taking extension of the
- * same name: calling `items(items = …, span = …)` resolves to the member and
- * fails on the argument names. Routing every list through the member once, here,
- * is less surprising than importing the extension and hoping resolution goes the
- * other way.
+ * This helper exists because `LazyGridScope` carries a `count`-based `items`
+ * **member**, and a member shadows the list-taking extension of the same name:
+ * calling `items(items = …, span = …)` resolves to the member and fails on the
+ * argument names. Routing every list through the member once, here, is less
+ * surprising than importing the extension and hoping resolution goes the other
+ * way.
  */
 private fun <T> LazyGridScope.spanItems(
     items: List<T>,
@@ -221,28 +209,6 @@ private fun <T> LazyGridScope.spanItems(
     }
 }
 
-/**
- * The same, keeping the index. Shorts need it: tapping the fourth Short has to
- * open the reel at position four, not search the list for it by id, because a
- * channel can list the same Short twice.
- */
-private fun <T> LazyGridScope.spanItemsIndexed(
-    items: List<T>,
-    span: Int,
-    key: (Int, T) -> Any,
-    itemContent: @Composable (Int, T) -> Unit
-) {
-    if (items.isEmpty()) return
-    items(
-        count = items.size,
-        key = { index -> key(index, items[index]) },
-        span = { GridItemSpan(span) }
-    ) { index ->
-        itemContent(index, items[index])
-    }
-}
-
-private const val SHORT_SPAN = 2
 private const val PLAYLIST_SPAN = 3
 
 /**
@@ -395,7 +361,6 @@ private fun ChannelShelfRow(
     shelf: ChannelShelf,
     onPlayVideo: (VideoItem) -> Unit,
     onVideoLongPress: (VideoItem) -> Unit,
-    onOpenShorts: (List<ShortsItem>, Int) -> Unit,
     onOpenPlaylist: (VideoPlaylist) -> Unit,
     onOpenChannel: (String) -> Unit
 ) {
@@ -416,13 +381,6 @@ private fun ChannelShelfRow(
                     video = video,
                     onClick = { onPlayVideo(video) },
                     onLongClick = { onVideoLongPress(video) }
-                )
-            }
-            itemsIndexed(shelf.shorts, key = { _, s -> "ss_${s.videoId}" }) { index, short ->
-                ShortCard(
-                    short = short,
-                    onClick = { onOpenShorts(shelf.shorts, index) },
-                    modifier = Modifier.width(130.dp)
                 )
             }
             items(shelf.playlists, key = { "sp_${it.playlistId}" }) { playlist ->
@@ -551,67 +509,6 @@ private fun ShelfChannelCard(channel: SubscribedChannel, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ShortCard(
-    short: ShortsItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .combinedClickableCompat(onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(9f / 16f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-        ) {
-            AsyncImage(
-                model = short.portraitThumbnailUrl,
-                contentDescription = short.title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))
-                        )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(8.dp)
-            ) {
-                if (short.title.isNotBlank()) {
-                    Text(
-                        text = short.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (short.viewCount.isNotBlank()) {
-                    Text(
-                        text = short.viewCount,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.8f),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ChannelPlaylistCard(
     playlist: VideoPlaylist,
     onClick: () -> Unit,
@@ -731,7 +628,6 @@ private fun DurationBadge(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun ChannelEmptyState(tabKind: ChannelTabKind) {
     val (icon, message) = when (tabKind) {
-        ChannelTabKind.SHORTS -> Icons.Rounded.PlayArrow to "This channel hasn't posted any Shorts"
         ChannelTabKind.LIVE -> Icons.Rounded.Visibility to "No past or upcoming live streams"
         ChannelTabKind.PLAYLISTS -> Icons.Rounded.VideoLibrary to "No public playlists"
         ChannelTabKind.POSTS -> Icons.AutoMirrored.Rounded.Article to "No community posts yet"

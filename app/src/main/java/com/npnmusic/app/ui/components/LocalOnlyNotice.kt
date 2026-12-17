@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,12 +26,11 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Full-screen notice shown wherever online content would appear while
- * Local Only mode is enabled (video mode tabs, update screen).
+ * Local Only mode is enabled (the video mode tabs).
  */
 @Composable
 fun LocalOnlyNotice(
     subtitle: String? = null,
-    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -77,12 +75,6 @@ fun LocalOnlyNotice(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            if (onOpenSettings != null) {
-                Spacer(modifier = Modifier.height(20.dp))
-                FilledTonalButton(onClick = onOpenSettings) {
-                    Text(stringResource(R.string.action_open_settings))
-                }
-            }
         }
     }
 }

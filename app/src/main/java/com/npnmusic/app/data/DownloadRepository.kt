@@ -114,6 +114,15 @@ class DownloadRepository private constructor(private val context: Context) {
         // speed where an open-ended request is paced to the media bitrate.
         private const val DOWNLOAD_CHUNK_BYTES = 10L * 1024 * 1024
 
+        /**
+         * What a music download is published as when the MP3 transcode could
+         * not run. The audio that arrives from YouTube is AAC in an MP4
+         * container, and that is what gets published then - never MP4 bytes
+         * behind an `.mp3` name.
+         */
+        private const val AAC_FALLBACK_EXTENSION = "m4a"
+        private const val AAC_FALLBACK_MIME_TYPE = "audio/mp4"
+
         /** How long a finished download stays visible in the progress list. */
         private const val COMPLETION_LINGER_MS = 1_500L
 
@@ -772,6 +781,7 @@ class DownloadRepository private constructor(private val context: Context) {
             val song = request.song ?: return@withContext false
             val pendingTargets = mutableListOf<Uri>()
             var audioTemp: File? = null
+            var transcodeTemp: File? = null
             var taggedAudioTemp: File? = null
             var artworkTemp: File? = null
             val privateStorage = ThemePreferences.usePrivateDownloadStorage(context)
@@ -801,7 +811,7 @@ class DownloadRepository private constructor(private val context: Context) {
                     }
 
                     ensureActive()
-                    updateProgress(request, 0.84f, DownloadStatus.DOWNLOADING)
+                    updateProgress(request, 0.82f, DownloadStatus.DOWNLOADING)
 
                     val lyrics = runCatching { lyricsDeferred.await() }
                         .onFailure { KLog.w(TAG, "Lyrics unavailable for ${song.title}", it) }
@@ -812,13 +822,61 @@ class DownloadRepository private constructor(private val context: Context) {
                     artworkTemp = artwork?.let(::writeArtworkTemp)
 
                     ensureActive()
-                    updateProgress(request, 0.88f, DownloadStatus.DOWNLOADING)
+                    updateProgress(request, 0.84f, DownloadStatus.DOWNLOADING)
+
+                    // What arrived is AAC inside an MP4 container, and Android
+                    // has no MP3 encoder, so the published file is produced by
+                    // decoding it and re-encoding the PCM (Mp3Encoder). That is
+                    // the only step here that costs real time after the bytes
+                    // are already on disk, which is why it owns a band of the
+                    // progress bar of its own.
+                    val mp3Temp = File.createTempFile("NPN MUSIC_music_", ".mp3", context.cacheDir)
+                    transcodeTemp = mp3Temp
+                    val transcodeFailure = runCatching {
+                        Mp3Encoder.transcode(inputFile = audioTemp!!, outputFile = mp3Temp)
+                    }.exceptionOrNull()
+                    val audioSource = if (transcodeFailure == null) {
+                        // The AAC source is dead weight once the MP3 exists, and
+                        // tagging below writes another full copy beside it.
+                        audioTemp?.delete()
+                        mp3Temp
+                    } else {
+                        // A failed transcode is not a failed download: the AAC
+                        // file is already here and every player handles it. Ship
+                        // it unchanged rather than sending someone back to the
+                        // network for bytes they already have, and say so.
+                        KLog.w(
+                            TAG,
+                            "MP3 transcode unavailable for ${song.title}; " +
+                                "publishing the AAC download unchanged",
+                            transcodeFailure
+                        )
+                        mp3Temp.delete()
+                        transcodeTemp = null
+                        audioTemp!!
+                    }
+                    val publishedExtension = if (transcodeFailure == null) {
+                        DownloadMediaType.MUSIC.extension
+                    } else {
+                        AAC_FALLBACK_EXTENSION
+                    }
+                    val publishedMimeType = if (transcodeFailure == null) {
+                        DownloadMediaType.MUSIC.mimeType
+                    } else {
+                        AAC_FALLBACK_MIME_TYPE
+                    }
+
+                    ensureActive()
+                    updateProgress(request, 0.92f, DownloadStatus.DOWNLOADING)
                     val metadataCopy = DownloadedAudioMetadata.writeCopy(
-                        sourceAudio = audioTemp!!,
+                        sourceAudio = audioSource,
                         tempDirectory = context.cacheDir,
                         song = song,
                         artworkFile = artworkTemp,
-                        lyrics = lyrics
+                        lyrics = lyrics,
+                        // jaudiotagger reads the container off the name, so the
+                        // tagged copy is named after what it actually holds.
+                        containerExtension = ".$publishedExtension"
                     )
                     taggedAudioTemp = metadataCopy.getOrNull()
                     val audioToPublish = metadataCopy.getOrElse { error ->
@@ -833,21 +891,23 @@ class DownloadRepository private constructor(private val context: Context) {
                                 "publishing untouched audio",
                             error
                         )
-                        audioTemp!!
+                        audioSource
                     }
 
                     ensureActive()
-                    updateProgress(request, 0.92f, DownloadStatus.DOWNLOADING)
+                    updateProgress(request, 0.96f, DownloadStatus.DOWNLOADING)
 
                     val audioName = storage.buildFileName(
                         request.title,
                         request.subtitle,
-                        DownloadMediaType.MUSIC
+                        DownloadMediaType.MUSIC,
+                        extension = publishedExtension
                     )
                     val audioTarget = storage.createPending(
                         audioName,
                         DownloadMediaType.MUSIC,
-                        privateStorage
+                        privateStorage,
+                        mimeType = publishedMimeType
                     )
                         ?: throw java.io.IOException("Could not create audio storage entry")
                     pendingTargets += audioTarget
@@ -924,6 +984,7 @@ class DownloadRepository private constructor(private val context: Context) {
                 throw e
             } finally {
                 audioTemp?.delete()
+                transcodeTemp?.delete()
                 taggedAudioTemp?.delete()
                 artworkTemp?.delete()
                 activeDownloadCalls.remove(request.id)

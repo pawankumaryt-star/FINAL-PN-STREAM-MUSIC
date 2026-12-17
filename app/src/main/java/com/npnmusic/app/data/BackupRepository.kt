@@ -18,12 +18,12 @@ import java.util.Locale
  *
  * The device half of [BackupTransfer]. Everything about *what* is in a backup
  * lives here as two allowlists - preference files and stored files - because
- * the alternative, a hand-written serializer per store, is the same failure
- * `buildSettingsSearchIndex` has: a new setting is added, nobody remembers the
- * second place, and the omission is silent until someone restores a backup and
- * finds it missing. A preference file is copied key by key, so **every setting
- * added from now on rides along for free**, including ones nobody thought
- * about here.
+ * the alternative, a hand-written serializer per store, is the same failure a
+ * hand-maintained companion list always has: a new setting is added, nobody
+ * remembers the second place, and the omission is silent until someone
+ * restores a backup and finds it missing. A preference file is copied key by
+ * key, so **every setting added from now on rides along for free**, including
+ * ones nobody thought about here.
  *
  * The cost of that choice is that the exclusions have to be deliberate, and
  * each one below is a thing that would be actively wrong to carry rather than
@@ -152,11 +152,11 @@ class BackupRepository(context: Context) {
         // The three allowlists above restate names that are private constants
         // in the stores that own them, and no compiler checks that. Renaming a
         // preference file or a stored file therefore silently drops it from
-        // every backup taken afterwards, with no error anywhere - the same
-        // failure mode buildSettingsSearchIndex has. If you rename one, rename
-        // it here. Worth the trade: opening nine private constants up so this
-        // file could reference them would put the coupling in nine places
-        // instead of one.
+        // every backup taken afterwards, with no error anywhere - the failure
+        // mode any hand-maintained companion list has. If you rename one,
+        // rename it here. Worth the trade: opening nine private constants up
+        // so this file could reference them would put the coupling in nine
+        // places instead of one.
 
         /** Names used by the restore preview and the manifest. */
         const val COUNT_PLAYLISTS = "playlists"

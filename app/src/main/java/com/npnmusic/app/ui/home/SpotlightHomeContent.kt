@@ -63,8 +63,6 @@ import com.npnmusic.app.data.PlaylistDisplayItem
 import com.npnmusic.app.data.Song
 import com.npnmusic.app.ui.library.songRowClick
 import com.npnmusic.app.ui.components.ExpressivePullToRefresh
-import com.npnmusic.app.ui.components.MusicVideoToggleState
-import com.npnmusic.app.ui.components.rememberMusicVideoToggleState
 
 /**
  * Spotlight: an alternative music Home built the way music apps are actually
@@ -110,8 +108,12 @@ fun SpotlightHomeContent(
     onOpenLiked: () -> Unit = {},
     onShowAllInLibrary: () -> Unit = {},
     onProfileClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onDownloadsClick: () -> Unit = {},
+    /**
+     * The header's search field. It was passed by the caller while this
+     * composable had no parameter to receive it, so the field did nothing.
+     */
+    onSearchClick: () -> Unit = {},
     isDarkMode: Boolean,
     contentPadding: PaddingValues,
     viewModel: HomeViewModel,
@@ -119,8 +121,6 @@ fun SpotlightHomeContent(
     manualScan: Boolean = false,
     videoMode: Boolean = false,
     onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
-    modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode),
     listState: LazyListState = rememberLazyListState(),
 ) {
     val isRefreshing by viewModel.isLoading.collectAsState()
@@ -184,14 +184,11 @@ fun SpotlightHomeContent(
             item(key = "topbar") {
                 TopBarSection(
                     onProfileClick = onProfileClick,
-                    onSettingsClick = onSettingsClick,
                     onDownloadsClick = onDownloadsClick,
+                    onSearchClick = onSearchClick,
                     isDarkMode = isDarkMode,
                     viewModel = viewModel,
                     videoMode = videoMode,
-                    onVideoModeToggle = onVideoModeToggle,
-                    showModeToggle = showModeToggle,
-                    modeToggleState = modeToggleState,
                 )
             }
 

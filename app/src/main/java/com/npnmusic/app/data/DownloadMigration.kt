@@ -34,6 +34,15 @@ object DownloadMigration {
     private const val PREFS_NAME = "koda_download_migration"
     private const val KEY_MIGRATED = "downloads_migrated_to_mediastore"
 
+    /** What a legacy download is when its own name says nothing. */
+    private const val AAC_EXTENSION = "m4a"
+
+    /** The MIME type for a migrated file's own container, never a guess. */
+    private fun legacyMimeType(extension: String): String = when (extension) {
+        "mp3" -> "audio/mpeg"
+        else -> "audio/mp4"
+    }
+
     private val mutex = Mutex()
 
     @Volatile
@@ -89,13 +98,27 @@ object DownloadMigration {
                         continue
                     }
 
+                    // A legacy file keeps its own container. Everything this
+                    // migration predates was downloaded as AAC in MP4, and
+                    // today's music downloads are MP3, so taking the type's
+                    // current extension would file old MP4 bytes under a
+                    // `.mp3` name.
+                    val legacyExtension = legacyFile.extension
+                        .takeIf(String::isNotBlank)
+                        ?.lowercase()
+                        ?: AAC_EXTENSION
                     val fileName = storage.buildFileName(
                         title = entry.optString("title", "NPN MUSIC download"),
                         artist = entry.optString("artist", ""),
-                        type = DownloadMediaType.MUSIC
+                        type = DownloadMediaType.MUSIC,
+                        extension = legacyExtension
                     )
 
-                    val target = storage.createPending(fileName, DownloadMediaType.MUSIC)
+                    val target = storage.createPending(
+                        fileName,
+                        DownloadMediaType.MUSIC,
+                        mimeType = legacyMimeType(legacyExtension)
+                    )
                     if (target == null) {
                         KLog.e(TAG, "Could not create MediaStore entry for $fileName")
                         continue

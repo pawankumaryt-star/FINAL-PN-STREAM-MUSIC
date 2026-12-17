@@ -73,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.npnmusic.app.data.ChannelTabKind
-import com.npnmusic.app.data.ShortsItem
 import com.npnmusic.app.data.VideoItem
 import com.npnmusic.app.data.VideoPlaylist
 import com.npnmusic.app.data.VideoQueue
@@ -92,13 +91,12 @@ import com.npnmusic.app.ui.video.VideoPlaylistDetail
  *
  * Three things about the structure are worth knowing before changing it:
  *
- * - **The tab row is built from the response, not from an enum.** A channel
- *   with no Shorts has no Shorts tab, a musician has "Releases" and a teacher
- *   has "Courses", and none of that needed code. See
- *   [com.npnmusic.app.data.ChannelPage].
+ * - **The tab row is built from the response, not from an enum.** A musician
+ *   has "Releases" where a teacher has "Courses", and none of that needed
+ *   code. See [com.npnmusic.app.data.ChannelPage].
  * - **One scroller, not one per tab.** The header, the tab row and the content
  *   share a single [LazyVerticalGrid] on a six-column base, so a video spans
- *   six, a playlist three and a Short two. That is what lets the header scroll
+ *   six and a playlist three. That is what lets the header scroll
  *   away under the tabs instead of the page being a fixed header with a
  *   scrolling well underneath it, and it is why switching tabs keeps the reading
  *   position rather than snapping to the top.
@@ -115,7 +113,6 @@ fun ChannelScreen(
     onBack: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onPlayQueue: (VideoQueue) -> Unit,
-    onOpenShorts: (List<ShortsItem>, Int) -> Unit,
     onOpenChannel: (String) -> Unit,
     onEnqueueVideo: (VideoItem, Boolean) -> Unit,
     onLoginClick: () -> Unit,
@@ -141,7 +138,6 @@ fun ChannelScreen(
                 homeViewModel = homeViewModel,
                 onBack = onBack,
                 onPlayVideo = onPlayVideo,
-                onOpenShorts = onOpenShorts,
                 onOpenChannel = onOpenChannel,
                 onOpenPlaylist = { playlist ->
                     homeViewModel.loadPlaylistVideos(playlist.playlistId)
@@ -179,7 +175,6 @@ private fun ChannelRoot(
     homeViewModel: HomeViewModel,
     onBack: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
-    onOpenShorts: (List<ShortsItem>, Int) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenPlaylist: (VideoPlaylist) -> Unit,
     onEnqueueVideo: (VideoItem, Boolean) -> Unit,
@@ -281,11 +276,11 @@ private fun ChannelRoot(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(CHANNEL_GRID_COLUMNS),
                     state = gridState,
-                    // One gutter for the whole page, so a video card, a
-                    // playlist tile and a Short all line up on the same edge
-                    // without any of them carrying padding of its own. The two
-                    // things that must ignore it - the banner and the tab strip
-                    // - bleed back over it.
+                    // One gutter for the whole page, so a video card and a
+                    // playlist tile line up on the same edge without either
+                    // carrying padding of its own. The two things that must
+                    // ignore it - the banner and the tab strip - bleed back
+                    // over it.
                     contentPadding = PaddingValues(
                         start = CHANNEL_GUTTER,
                         end = CHANNEL_GUTTER,
@@ -349,7 +344,6 @@ private fun ChannelRoot(
                         isAboutLoading = isAboutLoading,
                         onPlayVideo = onPlayVideo,
                         onVideoLongPress = { optionsTarget = it },
-                        onOpenShorts = onOpenShorts,
                         onOpenPlaylist = onOpenPlaylist,
                         onOpenChannel = onOpenChannel,
                         onSelectSort = { viewModel.selectSort(it, selectedTab) }
@@ -702,7 +696,7 @@ private fun shareChannel(context: android.content.Context, url: String) {
 }
 
 /**
- * Six, so one row divides cleanly into one video, two playlists or three
- * Shorts without any tab needing a scroller of its own.
+ * Six, so one row divides cleanly into one video or two playlists without any
+ * tab needing a scroller of its own.
  */
 internal const val CHANNEL_GRID_COLUMNS = 6

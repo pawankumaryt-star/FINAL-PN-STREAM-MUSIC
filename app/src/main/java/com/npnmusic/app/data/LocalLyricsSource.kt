@@ -4,6 +4,7 @@ import com.npnmusic.app.util.KLog
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import java.io.ByteArrayOutputStream
@@ -172,9 +173,9 @@ internal class LocalLyricsSource(
 
         /**
          * Content-URI counterpart used by downloads in scoped shared storage.
-         * Their explicit LRC companion is the fast path; copying the M4A into
-         * cache is only a recovery path if that sidecar was removed while the
-         * embedded tag still survives.
+         * Their explicit LRC companion is the fast path; copying the audio file
+         * into cache is only a recovery path if that sidecar was removed while
+         * the embedded tag still survives.
          */
         fun forContext(context: Context): LocalLyricsSource {
             val appContext = context.applicationContext
@@ -184,7 +185,11 @@ internal class LocalLyricsSource(
                 },
                 sharedEmbeddedLyricsReader = { song ->
                     song.uri?.let { uri ->
-                        val temp = File.createTempFile("koda_lyrics_", ".m4a", appContext.cacheDir)
+                        val temp = File.createTempFile(
+                            "koda_lyrics_",
+                            audioExtension(appContext, uri),
+                            appContext.cacheDir
+                        )
                         try {
                             val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                                 temp.outputStream().use(input::copyTo)
@@ -197,6 +202,30 @@ internal class LocalLyricsSource(
                     }
                 }
             )
+        }
+
+        /**
+         * The extension jaudiotagger needs to pick a reader for [uri]'s file.
+         *
+         * It chooses the reader from the file name rather than from the bytes,
+         * so a downloaded MP3 copied into cache as `.m4a` fails as "no reader
+         * for this format" and the embedded lyrics are lost with nothing
+         * logged. The display name is the only place a content URI states its
+         * container; an unreadable one falls back to the MP4 suffix music
+         * downloads were published as before they were transcoded.
+         */
+        private fun audioExtension(context: Context, uri: Uri): String {
+            val name = runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull()
+            val extension = name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            return if (extension.isNotEmpty() && extension.length <= 5) ".$extension" else ".m4a"
         }
 
         private fun readContentUri(context: Context, uri: Uri, maxBytes: Long): String? {

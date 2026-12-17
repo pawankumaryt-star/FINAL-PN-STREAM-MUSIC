@@ -40,9 +40,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.rounded.MusicNote
@@ -119,9 +117,6 @@ import coil.compose.AsyncImage
 import com.npnmusic.app.data.Song
 import com.npnmusic.app.ui.library.songRowClick
 import com.npnmusic.app.data.PlayerStyle
-import com.npnmusic.app.ui.components.MusicVideoToggle
-import com.npnmusic.app.ui.components.MusicVideoToggleState
-import com.npnmusic.app.ui.components.rememberMusicVideoToggleState
 import com.npnmusic.app.ui.components.rememberPermissionState
 import com.npnmusic.app.ui.components.scrollToTop
 import com.npnmusic.app.ui.player.PlayerViewModel
@@ -174,11 +169,9 @@ fun HomeScreen(
     viewModel: HomeViewModel = viewModel(),
     isDarkMode: Boolean = true,
     onThemeToggle: (Boolean) -> Unit = {},
-    onNavigateToSettings: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
     onNavigateToStats: () -> Unit = {},
     onNavigateToSubscriptions: () -> Unit = {},
-    onNavigateToUpdate: () -> Unit = {},
     onNavigateToVideoPlayer: (VideoItem) -> Unit = {},
     /** Play completed video downloads as a local queue, without URL resolution. */
     onPlayDownloadedVideos: (
@@ -204,20 +197,17 @@ fun HomeScreen(
      */
     onEnqueueVideo: ((com.npnmusic.app.data.VideoItem, Boolean) -> Unit)? = null,
     onPlayVideoQueue: ((com.npnmusic.app.data.VideoQueue) -> Unit)? = null,
-    onOpenShorts: (List<com.npnmusic.app.data.ShortsItem>, Int) -> Unit = { _, _ -> },
     /**
      * Open a creator's channel page. Threaded down to every surface that shows
      * a channel name, so tapping one means the same thing everywhere.
      */
     onOpenChannel: (String) -> Unit = {},
-    shortsEnabled: Boolean = false,
     loadLocalSongs: Boolean = false,
     excludedFolders: Set<String> = emptySet(),
     ambientBackground: Boolean = true,
     playerArtworkColors: Boolean = true,
     videoMode: Boolean = false,
     onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
     playerStyle: PlayerStyle = PlayerStyle.EDITORIAL,
     onPlayerStyleChange: (PlayerStyle) -> Unit = {},
     manualScan: Boolean = false,
@@ -300,7 +290,6 @@ fun HomeScreen(
     val isVideoLoading by viewModel.isVideoLoading.collectAsState()
     val isVideoHomeOffline by viewModel.isVideoHomeOffline.collectAsState()
     val downloadedVideos by viewModel.downloadedVideos.collectAsState()
-    val shortsFeed by viewModel.shortsFeed.collectAsState()
     
     // Load videos when video mode is enabled. Hiding the Home destination
     // takes the only surface these feeds are drawn on with it, so neither the
@@ -321,14 +310,6 @@ fun HomeScreen(
             viewModel.applyVideoRecommendationsPreference(
                 videoHomeConfiguration.recommendationsEnabled
             )
-        }
-    }
-
-    // Fetch the Home-only Shorts shelf when the user opts in mid-session (the
-    // load itself also gates on the preference).
-    LaunchedEffect(videoMode, shortsEnabled) {
-        if (videoMode && shortsEnabled) {
-            viewModel.loadShortsFeed()
         }
     }
 
@@ -423,7 +404,6 @@ fun HomeScreen(
 
     // Lives outside the mode-swapped content so the thumb keeps animating
     // while the music/video home content cross-fades underneath it
-    val modeToggleState = rememberMusicVideoToggleState(videoMode)
 
     // Material owns both the offset range and the settle/fling behavior. The
     // toolbar is bottom-centred, so its exit direction is down and the Home
@@ -633,45 +613,6 @@ fun HomeScreen(
             ) { tabKey ->
                 val targetTab = tabKey.tab
                 when (targetTab) {
-                    11 -> {
-                        // Dedicated Shorts destination: load directly from the
-                        // existing YouTube repository, independent of the Video
-                        // Home shelf. Once the first batch arrives, hand it to
-                        // the existing Shorts player so playback remains exactly
-                        // on the same working ExoPlayer/NewPipe path.
-                        LaunchedEffect(shortsFeed) {
-                            if (shortsFeed.isEmpty()) {
-                                viewModel.loadShortsFeed()
-                            } else {
-                                onOpenShorts(shortsFeed, 0)
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = Icons.Filled.VideoLibrary,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(48.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    "Loading Shorts…",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "Fresh vertical videos are being loaded",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
                     0 -> {
                         // Mode swap morphs the page while the hoisted toggle
                         // thumb keeps sliding above it. Spec is read here because
@@ -697,8 +638,7 @@ fun HomeScreen(
                             // Video Mode: Show video content
                             if (videoModeContent && localOnly) {
                                 com.npnmusic.app.ui.components.LocalOnlyNotice(
-                                    subtitle = stringResource(R.string.local_only_video_mode_subtitle),
-                                    onOpenSettings = onNavigateToSettings
+                                    subtitle = stringResource(R.string.local_only_video_mode_subtitle)
                                 )
                             } else if (videoModeContent) {
                                 VideoHomeContent(
@@ -713,15 +653,12 @@ fun HomeScreen(
                                     onDownloadedVideoClick = { video ->
                                         onPlayDownloadedVideos(downloadedVideos, video)
                                     },
-                                    shorts = if (shortsEnabled) shortsFeed else emptyList(),
-                                    onShortClick = { index -> onOpenShorts(shortsFeed, index) },
                                     // Without this the long-press sheet loses
                                     // its whole queue section, on the one feed
                                     // people spend the most time in.
                                     onEnqueueVideo = onEnqueueVideo,
                                     onOpenChannel = onOpenChannel,
                                     onProfileClick = onProfileClick,
-                                    onSettingsClick = onNavigateToSettings,
                                     onDownloadsClick = onNavigateToDownloads,
                                     onRefresh = { viewModel.refreshVideos() },
                                     recommendationsEnabled =
@@ -729,10 +666,6 @@ fun HomeScreen(
                                     isDarkMode = isDarkMode,
                                     contentPadding = listContentPadding,
                                     viewModel = viewModel,
-                                    videoMode = videoMode,
-                                    onVideoModeToggle = onVideoModeToggle,
-                                    showModeToggle = showModeToggle,
-                                    modeToggleState = modeToggleState,
                                     listState = videoHomeScrollState
                                 )
                             }
@@ -775,7 +708,6 @@ fun HomeScreen(
                                     onOpenLiked = { selectedTab = 2 },
                                     onShowAllInLibrary = { selectedTab = 2 },
                                     onProfileClick = onProfileClick,
-                                    onSettingsClick = onNavigateToSettings,
                                     onDownloadsClick = onNavigateToDownloads,
                                     onSearchClick = { selectedTab = 1 },
                                     isDarkMode = isDarkMode,
@@ -785,8 +717,6 @@ fun HomeScreen(
                                     manualScan = manualScan,
                                     videoMode = videoMode,
                                     onVideoModeToggle = onVideoModeToggle,
-                                    showModeToggle = showModeToggle,
-                                    modeToggleState = modeToggleState,
                                     listState = musicHomeScrollState
                                 )
                             }
@@ -819,7 +749,6 @@ fun HomeScreen(
                                         }
                                     },
                                     onProfileClick = onProfileClick,
-                                    onSettingsClick = onNavigateToSettings,
                                     onDownloadsClick = onNavigateToDownloads,
                                     isDarkMode = isDarkMode,
                                     contentPadding = listContentPadding,
@@ -828,8 +757,6 @@ fun HomeScreen(
                                     manualScan = manualScan,
                                     videoMode = videoMode,
                                     onVideoModeToggle = onVideoModeToggle,
-                                    showModeToggle = showModeToggle,
-                                    modeToggleState = modeToggleState,
                                     listState = musicHomeScrollState
                                 )
                             }
@@ -837,8 +764,7 @@ fun HomeScreen(
                     }
                     1 -> if (videoMode && localOnly) {
                         com.npnmusic.app.ui.components.LocalOnlyNotice(
-                            subtitle = stringResource(R.string.local_only_video_search_subtitle),
-                            onOpenSettings = onNavigateToSettings
+                            subtitle = stringResource(R.string.local_only_video_search_subtitle)
                         )
                     } else SearchContent(
                         songs = songs,
@@ -876,8 +802,7 @@ fun HomeScreen(
                     2 -> {
                         if (videoMode && localOnly) {
                             com.npnmusic.app.ui.components.LocalOnlyNotice(
-                                subtitle = stringResource(R.string.local_only_subscriptions_subtitle),
-                                onOpenSettings = onNavigateToSettings
+                                subtitle = stringResource(R.string.local_only_subscriptions_subtitle)
                             )
                         } else if (videoMode) {
                             com.npnmusic.app.ui.video.SubscriptionsContent(
@@ -922,16 +847,6 @@ fun HomeScreen(
                                 onOpenChannel = onOpenChannel,
                                 onSongLongPress = { song -> songOptionsTarget = song },
                                 allSongsListState = musicLibraryScrollState
-                            )
-                        }
-                    }
-                    4 -> {
-                        if (!videoMode) {
-                            com.npnmusic.app.ui.profile.ProfileScreen(
-                                viewModel = viewModel,
-                                onBack = { selectedTab = 0 },
-                                onActivity = onNavigateToStats,
-                                contentPadding = listContentPadding
                             )
                         }
                     }
@@ -1093,17 +1008,12 @@ fun HomeScreen(
             ) {
                 com.npnmusic.app.ui.video.VideoTopBarSection(
                     onProfileClick = onProfileClick,
-                    onSettingsClick = onNavigateToSettings,
                     onDownloadsClick = onNavigateToDownloads,
                     onSearchClick = { selectedTab = 1 },
                     // The bell reports on the Home feed and its sheet belongs
                     // to that screen, so the shell copy leaves it out.
                     onNotificationsClick = onProfileClick,
                     viewModel = viewModel,
-                    videoMode = videoMode,
-                    onVideoModeToggle = onVideoModeToggle,
-                    showModeToggle = showModeToggle,
-                    modeToggleState = modeToggleState,
                     showNotifications = false
                 )
             }
@@ -1112,23 +1022,19 @@ fun HomeScreen(
         // Both navigation variants use the same destinations and interaction
         // contract. Only their Material container and item presentation differ.
         val navBarHaptics = com.npnmusic.app.util.rememberNpnMusicHaptics()
-        // NPN MUSIC keeps one consistent five-item navigation bar. Home and
-        // Music intentionally point to the two existing feed modes, so the
-        // stable Media3/NewPipe playback stack is untouched while the UI feels
-        // like the reference app. Shorts opens the existing Shorts player.
+        // Four destinations, each a place the app actually goes: the two feed
+        // modes and the files this device holds. Shorts and the profile page
+        // were removed as destinations; the account is still one tap away from
+        // the avatar in every header, which is where it was always reachable.
         val navTabs = listOf(
             Triple(0, "Home", Pair(Icons.Rounded.Home, Icons.Outlined.Home)),
             Triple(10, "Music", Pair(Icons.Rounded.MusicNote, Icons.Rounded.MusicNote)),
-            Triple(11, "Shorts", Pair(Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary)),
-            Triple(2, "My Files", Pair(Icons.Rounded.Download, Icons.Outlined.LibraryMusic)),
-            Triple(4, "Me", Pair(Icons.Filled.Person, Icons.Filled.Person))
+            Triple(2, "My Files", Pair(Icons.Rounded.Download, Icons.Outlined.LibraryMusic))
         )
         val activeNavId = when {
             selectedTab == 0 && videoMode -> 0
             selectedTab == 0 && !videoMode -> 10
             selectedTab == 2 && !videoMode -> 2
-            selectedTab == 4 && !videoMode -> 4
-            selectedTab == 11 -> 11
             else -> selectedTab
         }
         val selectNavTab: (Int) -> Unit = { id ->
@@ -1141,19 +1047,9 @@ fun HomeScreen(
                     if (videoMode) onVideoModeToggle(false)
                     selectedTab = 0
                 }
-                11 -> {
-                    // Switch to the dedicated destination first. It owns its
-                    // loading lifecycle and opens the player when ready.
-                    selectedTab = 11
-                    if (shortsFeed.isEmpty()) viewModel.loadShortsFeed()
-                }
                 2 -> {
                     if (videoMode) onVideoModeToggle(false)
                     selectedTab = 2
-                }
-                4 -> {
-                    if (videoMode) onVideoModeToggle(false)
-                    selectedTab = 4
                 }
             }
         }
@@ -1294,8 +1190,44 @@ fun HomeScreen(
             },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
-        
+
+        // The account sheet the avatar opens. Hosted once, here, because the
+        // avatar is drawn in three different bars and every one of them raises
+        // the same request. Without a host the tap set a flag nothing read, so
+        // the avatar did nothing at all.
+        if (showAccountSheet) {
+            com.npnmusic.app.ui.account.AccountSwitcherSheet(
+                onDismiss = { showAccountSheet = false },
+                onAddYouTubeAccount = {
+                    showAccountSheet = false
+                    addAuthAsNewProfile = true
+                    showAuthDialog = true
+                },
+                onReconnectProfile = {
+                    showAccountSheet = false
+                    addAuthAsNewProfile = false
+                    showAuthDialog = true
+                }
+            )
+        }
+
+        // Signing in is a WebView, and the Settings screen used to be its only
+        // route. The account sheet and the video tabs' sign-in rows raise it
+        // here now, which is why this host sits beside the sheet rather than
+        // inside any one tab.
+        if (showAuthDialog) {
+            com.npnmusic.app.ui.auth.YouTubeAuthDialog(
+                onDismiss = { showAuthDialog = false },
+                onAuthSuccess = {
+                    showAuthDialog = false
+                    viewModel.loadYouTubeRecommendations()
+                },
+                addAsNewProfile = addAuthAsNewProfile
+            )
+        }
+
     }
+}
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1322,7 +1254,6 @@ fun YourMixContent(
     onSongLongPress: ((Song) -> Unit)? = null,
     onPlayClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onDownloadsClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     isDarkMode: Boolean,
@@ -1332,8 +1263,6 @@ fun YourMixContent(
     manualScan: Boolean = false,
     videoMode: Boolean = false,
     onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
-    modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode),
     /** Hoisted by HomeScreen: survives tab switches, reachable by the nav bar. */
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -1375,7 +1304,14 @@ fun YourMixContent(
                     alpha = if (visible) 1f else 0f
                     translationY = if (visible) 0f else -20f
                 }.animateContentSize()) {
-                    TopBarSection(onProfileClick = onProfileClick, onSettingsClick = onSettingsClick, onDownloadsClick = onDownloadsClick, onSearchClick = onSearchClick, isDarkMode = isDarkMode, viewModel = viewModel, videoMode = videoMode, onVideoModeToggle = onVideoModeToggle, showModeToggle = showModeToggle, modeToggleState = modeToggleState)
+                    TopBarSection(
+                        onProfileClick = onProfileClick,
+                        onDownloadsClick = onDownloadsClick,
+                        onSearchClick = onSearchClick,
+                        isDarkMode = isDarkMode,
+                        viewModel = viewModel,
+                        videoMode = videoMode
+                    )
                 }
             }
             
@@ -1485,15 +1421,11 @@ fun YourMixContent(
 @Composable
 fun TopBarSection(
     onProfileClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onDownloadsClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     isDarkMode: Boolean,
     viewModel: HomeViewModel,
-    videoMode: Boolean = false,
-    onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
-    modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode)
+    videoMode: Boolean = false
 ) {
     var typedCount by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
@@ -1533,8 +1465,8 @@ fun TopBarSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1547,7 +1479,7 @@ fun TopBarSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(purpleGradient)
-                    .padding(horizontal = 16.dp, vertical = 15.dp)
+                    .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1556,7 +1488,7 @@ fun TopBarSection(
                 ) {
                     Surface(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onProfileClick),
                         shape = CircleShape,
@@ -1568,7 +1500,7 @@ fun TopBarSection(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = "NPN MUSIC",
                                 tint = Color.White,
-                                modifier = Modifier.size(25.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -1578,9 +1510,9 @@ fun TopBarSection(
                             Text(
                                 text = brandText,
                                 color = Color.White,
-                                style = MaterialTheme.typography.titleLarge.copy(
+                                style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.65).sp
+                                    letterSpacing = (-0.4).sp
                                 ),
                                 maxLines = 1,
                             )
@@ -1588,43 +1520,18 @@ fun TopBarSection(
                                 modifier = Modifier
                                     .padding(start = 2.dp)
                                     .width(2.dp)
-                                    .height(20.dp)
+                                    .height(17.dp)
                                     .background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(2.dp))
                             )
                         }
                         Text(
                             text = if (videoMode) "Watch • Discover • Repeat" else "Feel the music • Your way",
                             color = Color.White.copy(alpha = 0.78f),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                         )
                     }
 
-                    if (showModeToggle) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.White.copy(alpha = 0.13f),
-                        ) {
-                            MusicVideoToggle(
-                                videoMode = videoMode,
-                                onVideoModeChange = onVideoModeToggle,
-                                state = modeToggleState
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onSettingsClick,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(Color.White.copy(alpha = 0.12f), CircleShape)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = "Settings",
-                            tint = Color.White
-                        )
-                    }
                 }
             }
         }
@@ -1632,8 +1539,8 @@ fun TopBarSection(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(21.dp))
+                .height(50.dp)
+                .clip(RoundedCornerShape(19.dp))
                 .clickable(onClick = onSearchClick),
             shape = RoundedCornerShape(21.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2338,4 +2245,3 @@ fun JumpBackInSection(
     }
 }
 
-}

@@ -1,0 +1,44 @@
+# Base44 development environment for NPN MUSIC.
+#
+# This repository is a native Android app (Kotlin + Jetpack Compose). It has no
+# web front end, so nothing is published on host port 3000 and the Base44
+# preview stays on its loading screen by design. The service below exists so
+# that the app can be compiled, unit-tested and linted inside the sandbox:
+#
+#   docker compose -f docker-compose.base44.yml exec -T android ./gradlew compileDebugKotlin
+#   docker compose -f docker-compose.base44.yml exec -T android ./gradlew testDebugUnitTest
+#
+# Packaging tasks (assemble*, bundle*, install*) stay off this machine: the
+# repository builds its APKs in GitHub Actions (`.github/workflows/build.yml`).
+services:
+  android:
+    image: eclipse-temurin:21-jdk
+    working_dir: /workspace
+    # The toolchain container is a long-running shell so Gradle can be driven
+    # into it repeatedly; the source tree is bind-mounted, so edits are picked
+    # up without rebuilding anything.
+    command: ["sh", "-ec", "/workspace/.base44/android-setup.sh && exec tail -f /dev/null"]
+    environment:
+      - ANDROID_HOME=/opt/android-sdk
+      - ANDROID_SDK_ROOT=/opt/android-sdk
+      - GRADLE_USER_HOME=/root/.gradle
+      - BASE44_PREVIEW_MODE
+    volumes:
+      - ./:/workspace
+      - gradle-cache:/root/.gradle
+      - android-sdk:/opt/android-sdk
+    restart: on-failure
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "java -version >/dev/null 2>&1 && test -f /opt/android-sdk/.ready && test -x /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager || (echo 'android toolchain not ready'; exit 1)",
+        ]
+      interval: 20s
+      timeout: 10s
+      retries: 30
+      start_period: 300s
+
+volumes:
+  gradle-cache:
+  android-sdk:

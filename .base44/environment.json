@@ -1,0 +1,7 @@
+{
+  "previewPort": 3000,
+  "healthPath": "/",
+  "startCommand": "docker compose -f docker-compose.base44.yml up -d",
+  "notes": "Native Android app: no web server, so nothing listens on port 3000. The compose service provides the JDK + Android SDK toolchain used to run ./gradlew compileDebugKotlin and ./gradlew testDebugUnitTest inside the sandbox.",
+  "secrets": []
+}

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,20 +31,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotInterested
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,20 +61,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
-import androidx.compose.material3.carousel.rememberCarouselState
-import androidx.compose.material3.toShape
 import coil.compose.AsyncImage
 import com.npnmusic.app.ui.components.VideoThumbnail
 import com.npnmusic.app.data.DownloadedVideo
-import com.npnmusic.app.data.ShortsItem
 import com.npnmusic.app.data.VideoItem
-import com.npnmusic.app.ui.components.MusicVideoToggle
-import com.npnmusic.app.ui.components.MusicVideoToggleState
-import com.npnmusic.app.ui.components.rememberMusicVideoToggleState
 import com.npnmusic.app.ui.home.HomeViewModel
 
 /**
@@ -100,20 +83,13 @@ fun VideoHomeContent(
     onEnqueueVideo: ((VideoItem, Boolean) -> Unit)? = null,
     /** Open a video's creator, from the long-press sheet. */
     onOpenChannel: ((String) -> Unit)? = null,
-    shorts: List<ShortsItem> = emptyList(),
-    onShortClick: (Int) -> Unit = {},
     onProfileClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onDownloadsClick: () -> Unit = {},
     onRefresh: () -> Unit,
     recommendationsEnabled: Boolean = true,
     isDarkMode: Boolean,
     contentPadding: PaddingValues,
     viewModel: HomeViewModel,
-    videoMode: Boolean = true,
-    onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
-    modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode),
     // Hoisted by HomeScreen so the position survives a tab switch and the nav
     // bar can send it back to the top on a re-tap. Defaulted for previews and
     // any caller that does not care.
@@ -224,7 +200,6 @@ fun VideoHomeContent(
                 item {
                     VideoTopBarSection(
                         onProfileClick = onProfileClick,
-                        onSettingsClick = onSettingsClick,
                         onDownloadsClick = onDownloadsClick,
                         onNotificationsClick = {
                             if (isYouTubeConnected) {
@@ -234,18 +209,14 @@ fun VideoHomeContent(
                                 onProfileClick()
                             }
                         },
-                        viewModel = viewModel,
-                        videoMode = videoMode,
-                        onVideoModeToggle = onVideoModeToggle,
-                        showModeToggle = showModeToggle,
-                        modeToggleState = modeToggleState
+                        viewModel = viewModel
                     )
                 }
                 
                 // Section title - changes based on whether user is logged in.
                 // It names the recommendation list, so with recommendations off
-                // there is nothing for it to title: the Shorts shelf carries its
-                // own header and the empty state says why the feed is quiet.
+                // there is nothing for it to title and the empty state below
+                // says why the feed is quiet.
                 if (showOfflineDownloads || recommendationsEnabled) item {
                     AnimatedVisibility(
                         visible = isVisible,
@@ -277,40 +248,12 @@ fun VideoHomeContent(
                         )
                     }
                 } else {
-                    // Video cards, with the Shorts shelf slotted in after the
-                    // first two like the YouTube home feed.
+                    // One plain list. It used to be split into two halves so a
+                    // Shorts shelf could sit between them like the YouTube home
+                    // feed; with no shelf there is nothing to make room for.
                     val recommendationVideos = if (recommendationsEnabled) videos else emptyList()
-                    val leadingVideos = if (shorts.isEmpty()) {
-                        recommendationVideos
-                    } else {
-                        recommendationVideos.take(2)
-                    }
-                    val trailingVideos = if (shorts.isEmpty()) {
-                        emptyList()
-                    } else {
-                        recommendationVideos.drop(2)
-                    }
 
-                    items(leadingVideos) { video ->
-                        VideoCard(
-                            video = video,
-                            onClick = { onVideoClick(video) },
-                            onLongClick = { onVideoLongPress(video) },
-                            onOpenChannel = onOpenChannel,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-
-                    if (shorts.isNotEmpty()) {
-                        item {
-                            ShortsShelf(
-                                shorts = shorts,
-                                onShortClick = onShortClick
-                            )
-                        }
-                    }
-
-                    items(trailingVideos) { video ->
+                    items(recommendationVideos) { video ->
                         VideoCard(
                             video = video,
                             onClick = { onVideoClick(video) },
@@ -323,7 +266,7 @@ fun VideoHomeContent(
                 
                 // Empty state
                 if ((!recommendationsEnabled || videos.isEmpty()) &&
-                    !isLoading && !showOfflineDownloads && shorts.isEmpty()
+                    !isLoading && !showOfflineDownloads
                 ) {
                     item {
                         Box(
@@ -413,15 +356,10 @@ private fun DownloadedVideo.asOfflineVideoItem() = VideoItem(
 @Composable
 internal fun VideoTopBarSection(
     onProfileClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onDownloadsClick: () -> Unit,
     onSearchClick: () -> Unit = {},
     onNotificationsClick: () -> Unit,
     viewModel: HomeViewModel,
-    videoMode: Boolean = true,
-    onVideoModeToggle: (Boolean) -> Unit = {},
-    showModeToggle: Boolean = true,
-    modeToggleState: MusicVideoToggleState = rememberMusicVideoToggleState(videoMode),
     showNotifications: Boolean = true
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -461,123 +399,10 @@ internal fun VideoTopBarSection(
             IconButton(onClick = onNotificationsClick) {
                 Icon(Icons.Rounded.Notifications, contentDescription = "Notifications")
             }
-        } else {
-            IconButton(onClick = onSettingsClick) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings")
-            }
         }
     }
 }
 
-
-/**
- * Shorts shelf: an expressive bolt badge header plus the same
- * MultiBrowseCarousel treatment the music home uses for albums — masked
- * items that morph between sizes as they scroll. Tapping a card opens the
- * fullscreen Shorts player.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ShortsShelf(
-    shorts: List<ShortsItem>,
-    onShortClick: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(MaterialShapes.Cookie9Sided.toShape())
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = stringResource(R.string.sp_shorts),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val carouselState = rememberCarouselState { shorts.size }
-        HorizontalMultiBrowseCarousel(
-            state = carouselState,
-            preferredItemWidth = 160.dp,
-            itemSpacing = 8.dp,
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(280.dp)
-        ) { index ->
-            val item = shorts[index]
-            Box(
-                modifier = Modifier
-                    .maskClip(MaterialTheme.shapes.large)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { onShortClick(index) }
-            ) {
-                AsyncImage(
-                    model = item.portraitThumbnailUrl,
-                    contentDescription = item.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(96.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                ) {
-                    if (item.title.isNotBlank()) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (item.viewCount.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = item.viewCount,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.75f),
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * Video Card component - displays a single video with thumbnail, title, channel, views.
