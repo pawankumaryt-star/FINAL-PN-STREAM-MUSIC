@@ -106,33 +106,37 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Check release signing secrets
+      - name: Prepare release keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo 'Missing KEYSTORE_BASE64 repository secret.'; exit 1; }
-          test -n "$KEYSTORE_PASSWORD" || { echo 'Missing KEYSTORE_PASSWORD repository secret.'; exit 1; }
-          test -n "$KEY_ALIAS" || { echo 'Missing KEY_ALIAS repository secret.'; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo 'Missing KEY_PASSWORD repository secret.'; exit 1; }
-
-      - name: Restore release keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p keystore
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > keystore/ivormusic.jks
+          if [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$SECRET_KEYSTORE_BASE64" | base64 --decode > keystore/ivormusic.jks
+            echo "KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            # No repository signing secret yet: generate a throwaway keystore so
+            # the minified release APK is still signed and installable.
+            PASS="$(head -c 24 /dev/urandom | base64 | tr -d '=+/' | cut -c1-20)"
+            keytool -genkeypair -v \
+              -keystore keystore/ivormusic.jks \
+              -storetype JKS \
+              -storepass "$PASS" -keypass "$PASS" \
+              -alias npnmusic -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=NPN MUSIC, OU=Android, O=NPN MUSIC, L=NA, ST=NA, C=IN"
+            echo "KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=npnmusic" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          fi
           test -s keystore/ivormusic.jks
 
       - name: Build Release APKs
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: List generated release APKs
